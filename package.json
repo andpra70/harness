@@ -1,0 +1,17 @@
+{
+    "name": "atlante-onnx",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build"
+    },
+    "dependencies": {
+        "litegraph.js": "^0.7.18",
+        "onnxruntime-web": "1.22.0",
+        "protobufjs": "7.5.4",
+        "react": "19.1.0",
+        "react-dom": "19.1.0",
+        "vite": "6.3.5"
+    }
+}

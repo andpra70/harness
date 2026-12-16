@@ -1,0 +1,237 @@
+a {
+  color: #a2e3cb;
+}
+.console main {
+  max-width: 1440px;
+  margin: auto;
+}
+.console h1 {
+  font-size: clamp(34px, 5vw, 60px);
+  letter-spacing: -0.05em;
+  margin: 10px 0 28px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.columns form,
+.columns article {
+  background: #192629;
+  border: 1px solid #354946;
+  border-radius: 12px;
+  padding: 22px;
+  min-width: 0;
+}
+.columns h2 {
+  font-size: 19px;
+  margin: 0 0 18px;
+}
+.columns fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.columns label {
+  display: grid;
+  gap: 7px;
+  margin-bottom: 16px;
+}
+.columns input,
+.columns select,
+.columns textarea {
+  font: inherit;
+  background: #101b1d;
+  color: #eef6f2;
+  border: 1px solid #45605b;
+  border-radius: 6px;
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.columns textarea {
+  resize: vertical;
+}
+.columns button {
+  width: 100%;
+  font-weight: 600;
+}
+.loghead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.loghead output {
+  color: #a2e3cb;
+}
+.columns ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 58vh;
+  overflow: auto;
+}
+.columns li {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid #30433f;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.columns time {
+  font: 12px monospace;
+  color: #93aaa2;
+}
+.columns details {
+  min-width: 0;
+}
+.columns summary {
+  cursor: pointer;
+  color: #a2e3cb;
+}
+.columns pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.result {
+  border-top: 1px solid #45605b;
+  margin-top: 18px;
+  padding-top: 18px;
+}
+.result pre {
+  font: inherit;
+  line-height: 1.6;
+}
+@media (max-width: 780px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+}
+.console [data-risk='lettura'] {
+  --risk: #88e7a3;
+}
+.console [data-risk='pericolosa'] {
+  --risk: #ffd667;
+}
+.console [data-risk='molto pericolosa'] {
+  --risk: #ff8989;
+}
+.console [data-risk] summary,
+.console [data-risk] span,
+.console .permission strong {
+  color: var(--risk);
+}
+.permission {
+  border-left: 4px solid var(--risk);
+  background: #101b1d;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.permission div {
+  display: flex;
+  gap: 8px;
+}
+.permission button:last-child {
+  background: transparent;
+  color: #eee;
+}
+.columns.studio {
+  display: block;
+}
+.studio form {
+  margin-bottom: 20px;
+}
+.studio form h1 {
+  font-size: 30px;
+  margin: 0 0 16px;
+}
+.studio fieldset {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: end;
+}
+.studio fieldset label:last-child {
+  flex: 1 1 300px;
+}
+.studio form > button,
+.view-tabs button,
+.source-editor button {
+  width: auto;
+}
+.view-tabs,
+.source-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+}
+.view-tabs button:not([aria-pressed='true']),
+.source-tools button {
+  background: #203232;
+  color: #dcece6;
+}
+.source-editor {
+  display: grid;
+  grid-template-columns: minmax(150px, 24%) minmax(0, 1fr);
+  gap: 18px;
+}
+.source-tree {
+  border-right: 1px solid #45605b;
+  max-height: 65vh;
+  overflow: auto;
+}
+.source-tree ul {
+  list-style: none;
+  padding-left: 12px;
+  margin: 0;
+}
+.source-tree li {
+  display: block;
+  border: 0;
+  padding: 0;
+}
+.source-tree button {
+  background: transparent;
+  color: #bad7cb;
+  border: 0;
+  padding: 5px;
+  text-align: left;
+}
+.source-tree button.active {
+  color: white;
+  background: #34514d;
+}
+.source-tools strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.source-pane textarea {
+  margin: 10px 0;
+  min-height: 45vh;
+  font: 14px/1.6 monospace;
+  tab-size: 2;
+  white-space: pre;
+}
+.source-pane output {
+  display: block;
+}
+.studio .result pre {
+  max-height: 28vh;
+  overflow: auto;
+}
+@media (max-width: 650px) {
+  .source-editor {
+    grid-template-columns: 125px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .source-tools button {
+    padding: 5px;
+  }
+}
