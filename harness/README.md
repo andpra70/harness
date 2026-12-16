@@ -34,3 +34,11 @@ Le cartelle `runtime/`, `mcp/`, `web/` e `ui/` contengono rispettivamente orches
 L’agente progetto traduce le richieste di creazione in un piano di percorsi. Ogni chiamata a file_mkdir o file_write richiede una conferma con gli argomenti effettivi. file_mkdir crea anche i genitori mancanti; file_write crea automaticamente le directory mancanti lungo il percorso del file e richiede overwrite per sostituire un file esistente. Nel tab Editor puoi navigare, modificare e salvare manualmente i sorgenti.
 
 Esegui i test del filesystem dalla radice con `node --test harness/tests/*.test.ts`. Un esempio di verifica interattiva è `node harness/cli.ts --model 9b "Crea la directory esempi/demo e il file esempi/demo/testo.txt con il contenuto ciao"`.
+
+## Inferenza nella scheda del browser
+
+Nella console locale scegli **Browser · WebGPU** oppure **Browser · WebNN (sperimentale)**. Il harness avvia gli agenti e gestisce i permessi MCP sul server locale. La scheda esegue tokenizzazione e generazione in un worker; in questa modalità Ollama non è necessario.
+
+Il primo avvio carica circa 5,14 GB dal repository [Qwen3.5-9B INT4](https://huggingface.co/Ruurd/Qwen3.5-9B-ONNX-WebGPU-INT4). I singoli file vengono salvati in Cache Storage con una revisione fissa. Le esecuzioni successive riutilizzano i file disponibili sullo stesso origin. La cancellazione dei dati del sito o l’esaurimento della quota possono richiedere un nuovo download.
+
+L’export è validato dal suo autore per WebGPU con shader-f16 e JSPI. WebNN tenta la compilazione dello stesso grafo sul dispositivo disponibile; il supporto agli operatori dipende dal runtime e dal driver. Un errore viene mostrato nella console. Il pannello distingue backend inizializzato, stato dei tensori del decoder, limite del singolo buffer GPU, heap JavaScript e RAM approssimata. La VRAM totale e libera non è fornita dalle API browser usate.

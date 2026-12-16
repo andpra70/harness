@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
+import { isQwenAsset } from './qwen-assets.ts'
 import { pipeline } from 'node:stream/promises'
 
 export async function downloadModel(req: IncomingMessage, res: ServerResponse) {
@@ -8,7 +9,7 @@ export async function downloadModel(req: IncomingMessage, res: ServerResponse) {
   target.pathname = path
   if (
     req.method !== 'GET' ||
-    !/^\/(?:[\w.-]+\/){1,2}resolve\/[^/]+\/.+\.onnx$/i.test(target.pathname)
+    (!isQwenAsset(target.pathname) && !/^\/(?:[\w.-]+\/){1,2}resolve\/[^/]+\/.+\.onnx$/i.test(target.pathname))
   ) {
     res.writeHead(400).end('Inserisci il link a un file .onnx pubblico.')
     return

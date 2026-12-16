@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import './console.css'
 import Editor from './Editor'
+import { infer, releaseEngine } from './inference/client'
 
 type Entry = {
+  inference?: string
+  messages?: unknown
+  schema?: unknown
   approval?: string
   risk?: string
   time?: string
@@ -13,6 +17,30 @@ type Entry = {
   answer?: string
 }
 export default function Harness() {
+  const [executor, setExecutor] = useState('ollama')
+  const [metrics, setMetrics] = useState<Record<string, string>>({})
+  const browser = executor !== 'ollama'
+  useEffect(() => {
+    if (!browser) return
+    function update() {
+      const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+      const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
+      setMetrics((old) => ({
+        ...old,
+        'RAM dispositivo (stima)': ram ? ram + ' GiB' : 'non esposta',
+        'Heap JS pagina': heap
+          ? (heap.usedJSHeapSize / 2 ** 20).toFixed(0) + ' MiB'
+          : 'non esposto',
+        'VRAM totale / libera': 'non esposta',
+      }))
+    }
+    update()
+    const timer = setInterval(update, 2000)
+    return () => {
+      clearInterval(timer)
+      releaseEngine()
+    }
+  }, [executor])
   const [tab, setTab] = useState('Attività')
   const [model, setModel] = useState('9b'),
     [repo, setRepo] = useState(''),
@@ -56,7 +84,12 @@ export default function Harness() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abort.signal,
-        body: JSON.stringify({ model: model === 'collection' ? repo : model, quant, task }),
+        body: JSON.stringify({
+          executor,
+          model: browser ? '9b' : model === 'collection' ? repo : model,
+          quant,
+          task,
+        }),
       })
       if (!response.ok) throw Error(await response.text())
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -69,6 +102,24 @@ export default function Harness() {
         buffer = lines.pop()!
         for (const line of lines) {
           const entry: Entry = JSON.parse(line)
+          if (entry.inference) {
+            setStatus('Inferenza nel browser')
+            const text = await infer(
+              executor,
+              { messages: entry.messages, schema: entry.schema },
+              (values) => setMetrics((old) => ({ ...old, ...values })),
+              abort.signal,
+            )
+            const sent = await fetch(import.meta.env.BASE_URL + 'api/harness/generation', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: entry.inference, text }),
+              signal: abort.signal,
+            })
+            if (!sent.ok) throw Error(await sent.text())
+            setStatus('In esecuzione')
+            continue
+          }
           if (entry.approval) setPending(entry)
           if (entry.end) {
             finished = true
@@ -80,6 +131,7 @@ export default function Harness() {
       if (!finished) throw Error('Connessione interrotta.')
     } catch (error) {
       setStatus(abort.signal.aborted ? 'Interrotto' : String(error))
+      abort.abort()
     } finally {
       setPending(undefined)
       setBusy(false)
@@ -98,28 +150,46 @@ export default function Harness() {
             <h1>Chat agente</h1>
             <fieldset disabled={busy}>
               <label>
-                Modello
-                <select value={model} onChange={(e) => setModel(e.target.value)}>
-                  <option value="9b">Qwen3.5 · 9B</option>
-                  <option value="14b">Qwen3 · 14B</option>
-                  <option value="collection">Collezione Qwen4</option>
+                Esecutore
+                <select
+                  value={executor}
+                  onChange={(e) => {
+                    setMetrics({})
+                    setExecutor(e.target.value)
+                  }}
+                >
+                  <option value="ollama">Ollama locale</option>
+                  <option value="webgpu">Browser · WebGPU</option>
+                  <option value="webnn">Browser · WebNN (sperimentale)</option>
                 </select>
               </label>
-              {model === 'collection' && (
-                <label>
-                  Repository GGUF
-                  <input
-                    required
-                    value={repo}
-                    placeholder="huihui-ai/…"
-                    onChange={(e) => setRepo(e.target.value)}
-                  />
-                </label>
+              {!browser && (
+                <>
+                  <label>
+                    Modello
+                    <select value={model} onChange={(e) => setModel(e.target.value)}>
+                      <option value="9b">Qwen3.5 · 9B</option>
+                      <option value="14b">Qwen3 · 14B</option>
+                      <option value="collection">Collezione Qwen4</option>
+                    </select>
+                  </label>
+                  {model === 'collection' && (
+                    <label>
+                      Repository GGUF
+                      <input
+                        required
+                        value={repo}
+                        placeholder="huihui-ai/…"
+                        onChange={(e) => setRepo(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <label>
+                    Quantizzazione
+                    <input required value={quant} onChange={(e) => setQuant(e.target.value)} />
+                  </label>
+                </>
               )}
-              <label>
-                Quantizzazione
-                <input required value={quant} onChange={(e) => setQuant(e.target.value)} />
-              </label>
               <label>
                 Richiesta
                 <textarea
@@ -131,6 +201,23 @@ export default function Harness() {
                 />
               </label>
             </fieldset>
+            {browser && (
+              <div className="engine-stats">
+                <strong>Qwen3.5 · 9B INT4</strong>
+                <p>
+                  Primo avvio · circa 5,14 GB. I file vengono conservati nella cache di questo
+                  browser.
+                </p>
+                <dl>
+                  {Object.entries(metrics).map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
             {busy ? (
               <button type="button" onClick={() => controller.current?.abort()}>
                 Interrompi

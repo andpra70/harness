@@ -132,6 +132,8 @@ export default function Explorer() {
         const u = new URL(url)
         if (u.origin !== 'https://huggingface.co')
           throw Error('Inserisci un link HTTPS a huggingface.co')
+        if (/GGUF(?:\/|$)/i.test(u.pathname) || /\.gguf$/i.test(u.pathname))
+          throw Error('Modello GGUF: apri Console agenti e seleziona Ollama locale. Per WebGPU o WebNN seleziona Browser nella console; il modello ONNX viene scaricato automaticamente.')
         u.pathname = u.pathname.replace('/blob/', '/resolve/')
         const r = await fetch(import.meta.env.BASE_URL + 'api/model?' + new URLSearchParams({ path: u.pathname }))
         if (!r.ok) throw Error((await r.text()) || 'Download HTTP ' + r.status)

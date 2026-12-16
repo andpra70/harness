@@ -235,3 +235,19 @@ a {
     padding: 5px;
   }
 }
+.engine-stats {
+  margin: 12px 0 18px;
+}
+.engine-stats dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.engine-stats dt {
+  color: #a6c1b6;
+  font-size: 0.8rem;
+}
+.engine-stats dd {
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}

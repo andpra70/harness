@@ -15,6 +15,10 @@ const repos = [
   'Abiray/Qwen3.5-9B-abliterated-GGUF',
   'bartowski/huihui-ai_Qwen3-14B-abliterated-GGUF',
 ]
+const browserProvider = ['webgpu', 'webnn'].includes(process.env.HARNESS_BROWSER || '')
+  ? process.env.HARNESS_BROWSER
+  : undefined
+const executorName = browserProvider?.toUpperCase() || 'Ollama'
 const collection = 'huihui-ai/qwen4-abliterated'
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2),
@@ -27,6 +31,21 @@ const { values, positionals } = parseArgs({
   },
 })
 async function json(url: string, options: RequestInit = {}) {
+  if (browserProvider && url.endsWith('/chat')) {
+    const { messages, format } = JSON.parse(String(options.body))
+    const id = randomUUID()
+    const rl = createInterface({ input: process.stdin })
+    try {
+      const answer = rl.question('')
+      console.error(JSON.stringify({ inference: id, messages, schema: format }))
+      const result = JSON.parse(await answer)
+      if (result.id !== id || typeof result.text !== 'string')
+        throw Error('Risposta browser non valida')
+      return { message: { content: result.text }, done_reason: 'stop' }
+    } finally {
+      rl.close()
+    }
+  }
   const r = await fetch(url, { signal: AbortSignal.timeout(300000), ...options })
   if (!r.ok) throw Error(r.status + ' ' + (await r.text()).slice(0, 500))
   return r.json()
@@ -69,10 +88,12 @@ async function main() {
     if (!list.includes(repo)) throw Error('Modello non presente nel catalogo GGUF')
   }
   if (!/^[a-zA-Z0-9_.-]+$/.test(values.quant!)) throw Error('Tag di quantizzazione non valido')
-  const model = 'hf.co/' + repo + ':' + values.quant
+  const model = browserProvider
+    ? 'Qwen3.5-9B-ONNX-WebGPU-INT4'
+    : 'hf.co/' + repo + ':' + values.quant
   const base = 'http://127.0.0.1:11434/api'
   log('Modello ' + model + ' · workspace ' + process.cwd())
-  const installed = await json(base + '/tags')
+  const installed = browserProvider ? { models: [{ name: model }] } : await json(base + '/tags')
   if (!installed.models.some((m: any) => m.name.toLowerCase() === model.toLowerCase())) {
     console.error('Download tramite Ollama:', model)
     const p = spawnSync('ollama', ['pull', model], {
@@ -139,7 +160,7 @@ async function main() {
         }),
       }),
     )
-    log('Piano · risposta Ollama', planning.message.content)
+    log('Piano · risposta ' + executorName, planning.message.content)
     const targets: WriteTarget[] = JSON.parse(planning.message.content).targets
     if (
       !Array.isArray(targets) ||
@@ -247,14 +268,14 @@ async function main() {
         }
         const body = JSON.stringify(payload)
         log(
-          label + ' · Prompt Ollama (' + messages.length + ' messaggi)',
+          label + ' · Prompt ' + executorName + ' (' + messages.length + ' messaggi)',
           messages
             .slice(displayed)
             .map((m) => m.role.toUpperCase() + '\n' + m.content)
             .join('\n\n'),
         )
         displayed = messages.length
-        const r = await timed(label + ' Ollama', () =>
+        const r = await timed(label + ' ' + executorName, () =>
           json(base + '/chat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -262,7 +283,7 @@ async function main() {
           }),
         )
         const raw = r.message?.content
-        log(label + ' · Risposta Ollama', raw || '(vuota)')
+        log(label + ' · Risposta ' + executorName, raw || '(vuota)')
         try {
           if (typeof raw !== 'string' || !raw.trim())
             throw Error('Risposta vuota. Ripeti con un oggetto JSON completo.')

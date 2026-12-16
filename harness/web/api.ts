@@ -5,6 +5,8 @@ import type { Connect } from 'vite'
 
 const decisions = new Map<string, (approved: boolean) => void>()
 
+const generations = new Map<string, (text: string) => void>()
+
 export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
   const reply = (status: number, text: string) => {
     res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }).end(text)
@@ -25,10 +27,19 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     req.setEncoding('utf8')
     for await (const part of req) {
       data += part
-      if (data.length > (req.url === '/editor' ? 8 * 1024 * 1024 : 20000))
+      if (
+        data.length > (req.url === '/editor' || req.url === '/generation' ? 8 * 1024 * 1024 : 20000)
+      )
         return reply(413, 'Richiesta troppo lunga.')
     }
     const body = JSON.parse(data)
+    if (req.url === '/generation') {
+      const send = generations.get(body.id)
+      if (!send || typeof body.text !== 'string') return reply(409, 'Generazione scaduta')
+      generations.delete(body.id)
+      send(body.text)
+      return reply(200, 'OK')
+    }
     if (req.url?.split('?')[0] === '/decision') {
       const decide = decisions.get(body.approval)
       if (!decide || typeof body.allow !== 'boolean') return reply(409, 'Richiesta scaduta.')
@@ -66,7 +77,11 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     )
       return reply(400, 'Specifica modello, quantizzazione e richiesta.')
     const proc = spawn('node', ['harness/cli.ts', '--model', model, '--quant', quant, '--', task], {
-      env: { ...process.env, HARNESS_EVENTS: '1' },
+      env: {
+        ...process.env,
+        HARNESS_EVENTS: '1',
+        HARNESS_BROWSER: ['webnn', 'webgpu'].includes(body.executor) ? body.executor : '',
+      },
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -75,10 +90,12 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     const send = (entry: object) => {
       if (!res.destroyed) res.write(JSON.stringify(entry) + '\n')
     }
-    let pending = ''
+    let pending = '',
+      generation = ''
     proc.stdin.on('error', () => {})
     res.on('close', () => {
       decisions.delete(pending)
+      generations.delete(generation)
       if (proc.pid && proc.exitCode === null) {
         try {
           process.kill(-proc.pid, 'SIGTERM')
@@ -88,6 +105,12 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     createInterface({ input: proc.stderr }).on('line', (line) => {
       try {
         const entry = JSON.parse(line)
+        if (entry.inference) {
+          generation = entry.inference
+          generations.set(generation, (text) =>
+            proc.stdin.write(JSON.stringify({ id: entry.inference, text }) + '\n'),
+          )
+        }
         if (entry.approval) {
           pending = entry.approval
           decisions.set(pending, (allow) =>
