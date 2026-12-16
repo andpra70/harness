@@ -1,0 +1,16 @@
+**
+!package.json
+!bun.lockb
+!index.html
+!vite.config.ts
+!src/
+!src/**
+!harness/
+!harness/ui/
+!harness/ui/**
+!harness/web/
+!harness/web/**
+!harness/mcp/
+!harness/mcp/workspace.ts
+!server/
+!server/**

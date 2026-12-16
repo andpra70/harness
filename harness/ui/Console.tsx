@@ -28,7 +28,7 @@ export default function Harness() {
     if (!pending || sending) return
     setSending(true)
     try {
-      const response = await fetch('/api/harness/decision', {
+      const response = await fetch(import.meta.env.BASE_URL + 'api/harness/decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ approval: pending.approval, allow }),
@@ -52,7 +52,7 @@ export default function Harness() {
     setAnswer('')
     setLogs([])
     try {
-      const response = await fetch('/api/harness', {
+      const response = await fetch(import.meta.env.BASE_URL + 'api/harness', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abort.signal,
@@ -90,7 +90,7 @@ export default function Harness() {
     <div className="console">
       <header>
         <b>◈　Atlante</b>
-        <a href="/">Esploratore ONNX ↗</a>
+        <a href={import.meta.env.BASE_URL}>Esploratore ONNX ↗</a>
       </header>
       <main>
         <div className="columns studio">

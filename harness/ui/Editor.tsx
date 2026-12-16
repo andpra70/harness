@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 type Branch = { name: string; directory: boolean }
 type Document = { path: string; content: string; saved: string; version: string | null }
 async function request(action: string, path: string, extra: Record<string, unknown> = {}) {
-  const res = await fetch('/api/harness/editor', {
+  const res = await fetch(import.meta.env.BASE_URL + 'api/harness/editor', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, path, ...extra }),

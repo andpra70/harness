@@ -133,7 +133,7 @@ export default function Explorer() {
         if (u.origin !== 'https://huggingface.co')
           throw Error('Inserisci un link HTTPS a huggingface.co')
         u.pathname = u.pathname.replace('/blob/', '/resolve/')
-        const r = await fetch('/api/model?' + new URLSearchParams({ path: u.pathname }))
+        const r = await fetch(import.meta.env.BASE_URL + 'api/model?' + new URLSearchParams({ path: u.pathname }))
         if (!r.ok) throw Error((await r.text()) || 'Download HTTP ' + r.status)
         buffer = await r.arrayBuffer()
       }
@@ -169,7 +169,7 @@ export default function Explorer() {
     <>
       <header>
         <b>◈　Atlante ONNX</b>
-        <a href="/harness">Console agenti ↗</a>
+        <a href={import.meta.env.BASE_URL + 'harness'}>Console agenti ↗</a>
       </header>
       <main>
         <form

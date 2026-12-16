@@ -5,5 +5,5 @@ import Explorer from './onnx/Explorer'
 import './style.css'
 
 createRoot(document.getElementById('root')!).render(
-  location.pathname.replace(/\/$/, '') === '/harness' ? <Harness /> : <Explorer />,
+  location.pathname.replace(/\/$/, '') === import.meta.env.BASE_URL + 'harness' ? <Harness /> : <Explorer />,
 )
