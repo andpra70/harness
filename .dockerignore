@@ -12,5 +12,6 @@
 !harness/web/**
 !harness/mcp/
 !harness/mcp/workspace.ts
+!harness/mcp/source-name.ts
 !server/
 !server/**

@@ -114,7 +114,11 @@ async function main() {
       }
       log(title + (allowed ? ' · autorizzata' : ' · negata'), '', { risk })
       if (!allowed) throw new PermissionDenied('Esecuzione interrotta. Permesso MCP negato.')
-      return timed(role + ' MCP ' + name, () => client.callTool({ name, arguments: args }))
+      return timed(role + ' MCP ' + name, async () => {
+        const result = await client.callTool({ name, arguments: args })
+        if (result.isError) throw Error(toolText(result.content))
+        return result
+      })
     }
     const planningMessages = [
       { role: 'system', content: planPrompt },
@@ -177,7 +181,6 @@ async function main() {
         const inspect = async (name: string, path: string) => {
           const args = { path }
           const result = await execute(role, name, args)
-          if (result.isError) throw Error(brief(result.content))
           used.add(name)
           const record = name + ' ' + path + '\n' + toolText(result.content)
           evidence.push(record)
@@ -292,7 +295,6 @@ async function main() {
           )
             throw Error('Operazione diversa dal piano')
           const result = await execute(role, action.tool, action.args)
-          if (result.isError) throw Error(toolText(result.content))
           messages.push({ role: 'assistant', content: raw })
           if (next) remaining.shift()
           used.add(action.tool)

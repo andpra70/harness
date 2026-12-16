@@ -1,3 +1,4 @@
+import { isExcludedName } from '../mcp/source-name'
 import React, { useEffect, useState } from 'react'
 
 type Branch = { name: string; directory: boolean }
@@ -49,7 +50,7 @@ export default function Editor() {
     if (!directory && !discard()) return
     const name = window.prompt(directory ? 'Nome della nuova cartella' : 'Nome del nuovo file')
     if (!name) return
-    if (name.includes('/') || name.startsWith('.') || name === 'node_modules') {
+    if (name.includes('/') || isExcludedName(name)) {
       setStatus('Nome non valido')
       return
     }

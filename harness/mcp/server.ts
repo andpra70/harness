@@ -1,3 +1,4 @@
+import { isExcludedName } from './source-name.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -16,7 +17,7 @@ async function visible(path: string) {
   if (
     relative(root, full)
       .split(sep)
-      .some((part) => part.startsWith('.') || part === 'node_modules')
+      .some(isExcludedName)
   )
     throw Error('Percorso fuori dal workspace visibile')
   return full
@@ -28,7 +29,7 @@ server.tool(
   async ({ path }) =>
     reply(
       (await readdir(await visible(path)))
-        .filter((n) => !n.startsWith('.') && n !== 'node_modules')
+        .filter((n) => !isExcludedName(n))
         .slice(0, 300)
         .join('\n'),
     ),
