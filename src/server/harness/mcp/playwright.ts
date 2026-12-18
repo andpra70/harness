@@ -10,7 +10,7 @@ async function currentPage() {
   const visible = process.env.PLAYWRIGHT_VISIBLE === '1'
   browser ??= await chromium.launch({
     headless: !visible,
-    ...(visible && process.env.PLAYWRIGHT_EXECUTABLE_PATH
+    ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
       : {}),
   })

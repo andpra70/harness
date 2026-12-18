@@ -7,7 +7,13 @@ const server = new McpServer({ name: 'webmcp-browser', version: '1.0.0' })
 let browser: Browser | undefined
 let page: Page | undefined
 async function tab() {
-  if (!browser) browser = await chromium.launch({ headless: true })
+  if (!browser)
+    browser = await chromium.launch({
+      headless: process.env.PLAYWRIGHT_VISIBLE !== '1',
+      ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
+        ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
+        : {}),
+    })
   if (!page) page = await browser.newPage()
   return page
 }

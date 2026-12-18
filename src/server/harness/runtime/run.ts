@@ -83,14 +83,7 @@ async function main() {
           args: [import.meta.dirname + '/../mcp/' + file],
           env: {
             ...process.env,
-            PLAYWRIGHT_VISIBLE:
-              prefix === 'browser' &&
-              process.env.PLAYWRIGHT_VISIBLE !== '0' &&
-              /playwright visibile|browser visibile|finestra del browser|mostra il browser|visualizza il browser/i.test(
-                task,
-              )
-                ? '1'
-                : '0',
+            PLAYWRIGHT_VISIBLE: process.env.PLAYWRIGHT_VISIBLE === '1' ? '1' : '0',
           },
         }),
       )

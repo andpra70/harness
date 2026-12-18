@@ -19,4 +19,5 @@ if ! curl -fsS "$OLLAMA_BASE_URL/api/tags" | node -e '
 fi
 
 bun run terminal:prepare
-exec bun run dev --host 0.0.0.0 --port 8080 --strictPort
+bun run build
+exec bunx vite preview --host 0.0.0.0 --port 8080 --strictPort

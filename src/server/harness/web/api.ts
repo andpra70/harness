@@ -109,7 +109,6 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     if (req.url?.split('?')[0] === '/decision') {
       const decide = decisions.get(body.approval)
       if (!decide || typeof body.allow !== 'boolean') return reply(409, 'Richiesta scaduta.')
-      decisions.delete(body.approval)
       decide(body.allow)
       return reply(200, 'OK')
     }
@@ -150,17 +149,10 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         env: {
           ...process.env,
           HARNESS_EVENTS: '1',
-          ...(process.env.HARNESS_DOCKER === '1' ? { PLAYWRIGHT_VISIBLE: '0' } : {}),
           HARNESS_PROJECT_DIR: projectDirectory,
           HARNESS_WORKSPACE_ROOT: workspaceRoot,
           OLLAMA_BASE_URL: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : ollamaUrl,
-          PLAYWRIGHT_VISIBLE: '0',
-          ...(typeof task === 'string' &&
-          /playwright visibile|browser visibile|finestra del browser|mostra il browser|visualizza il browser/i.test(
-            task,
-          )
-            ? { PLAYWRIGHT_VISIBLE: '1' }
-            : {}),
+          PLAYWRIGHT_VISIBLE: process.env.HARNESS_DOCKER === '1' ? '0' : '1',
         },
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -171,11 +163,15 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     const send = (entry: object) => {
       if (!res.destroyed) res.write(JSON.stringify(entry) + '\n')
     }
-    let pending = '',
-      generation = ''
+    const pending = new Set<string>()
+    let generation = ''
     proc.stdin.on('error', () => {})
     res.on('close', () => {
-      decisions.delete(pending)
+      for (const approval of pending) {
+        const decide = decisions.get(approval)
+        decisions.delete(approval)
+        decide?.(false)
+      }
       generations.delete(generation)
       if (proc.pid && proc.exitCode === null) {
         try {
@@ -193,10 +189,14 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
           )
         }
         if (entry.approval) {
-          pending = entry.approval
-          decisions.set(pending, (allow) =>
-            proc.stdin.write((allow ? 'allow ' : 'deny ') + entry.approval + '\n'),
-          )
+          const approval = entry.approval
+          pending.add(approval)
+          decisions.set(approval, (allow) => {
+            pending.delete(approval)
+            decisions.delete(approval)
+            if (proc.stdin.writable)
+              proc.stdin.write((allow ? 'allow ' : 'deny ') + approval + '\n')
+          })
         }
         send(entry)
       } catch {

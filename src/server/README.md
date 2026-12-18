@@ -14,7 +14,7 @@ bun run terminal:prepare
 ./go.sh
 ```
 
-Il launcher prepara automaticamente il modulo nativo se manca. Per la verifica browser esegui `bunx playwright install chromium` e `bun run test:ui`. Il test avvia e chiude automaticamente Vite sulla porta 5187; simula gli eventi AI, ma esegue i comandi terminale sulla Bash reale. In Docker Compose Chromium usa quello Alpine ed è sempre headless.
+Il launcher prepara automaticamente il modulo nativo se manca. Per la verifica browser esegui `bunx playwright install chromium` e `bun run test:ui`. Il test avvia e chiude automaticamente Vite sulla porta 5187; simula gli eventi AI, ma esegue i comandi terminale sulla Bash reale. In Docker Compose Chromium usa quello Alpine ed è sempre headless; in locale la finestra è visibile quando richiesta dall’utente.
 
 Richiede Ollama locale attivo sulla porta 11434, Node.js 24 e Bun per installare le dipendenze. Dalla radice del progetto:
 
@@ -49,4 +49,3 @@ Il codice Harness è organizzato in `src/server/harness/runtime/`, `src/server/h
 L’agente progetto traduce le richieste di creazione in un piano di percorsi. Ogni chiamata a file_mkdir o file_write richiede una conferma con gli argomenti effettivi. file_mkdir crea anche i genitori mancanti; file_write crea automaticamente le directory mancanti lungo il percorso del file e richiede overwrite per sostituire un file esistente. Nel tab Editor puoi navigare, modificare e salvare manualmente i sorgenti.
 
 Esegui i test del filesystem dalla radice con `node --test src/server/tests/*.test.ts`. Un esempio di verifica interattiva è `node src/server/cli.ts --model llama3.2 "Crea la directory esempi/demo e il file esempi/demo/testo.txt con il contenuto ciao"`.
-

@@ -6,6 +6,7 @@ import { realpath, readdir, open } from 'node:fs/promises'
 import { resolve, relative, sep } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import {
   arch,
   cpus,
@@ -24,13 +25,10 @@ import { commands } from './mcp-risk.ts'
 const server = new McpServer({ name: 'strumenti-locali', version: '1.0.0' })
 const root = await realpath(process.cwd())
 const reply = (text: string) => ({ content: [{ type: 'text' as const, text }] })
+const hosts = ['huggingface.co', 'docs.ollama.com', 'modelcontextprotocol.io', 'bun.sh'] as const
 async function visible(path: string) {
   const full = await realpath(resolve(root, path))
-  if (
-    relative(root, full)
-      .split(sep)
-      .some(isExcludedName)
-  )
+  if (relative(root, full).split(sep).some(isExcludedName))
     throw Error('Percorso fuori dal workspace visibile')
   return full
 }
@@ -126,7 +124,37 @@ server.tool(
     return reply(JSON.stringify(info, null, 2))
   },
 )
-const hosts = ['huggingface.co', 'docs.ollama.com', 'modelcontextprotocol.io', 'bun.sh'] as const
+function publicAddress(address: string) {
+  if (isIP(address) === 4) {
+    const octets = address.split('.').map(Number)
+    const [a, b] = octets
+    return !(
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224
+    )
+  }
+  if (isIP(address) === 6) return /^2[0-9a-f]{3}:/i.test(address)
+  return false
+}
+async function validateWebUrl(url: URL) {
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    (url.port && url.port !== '443') ||
+    !url.hostname.includes('.')
+  )
+    throw Error('URL HTTPS pubblica non supportata')
+  const addresses = await lookup(url.hostname, { all: true })
+  if (!addresses.length || addresses.some(({ address }) => !publicAddress(address)))
+    throw Error('Origine non pubblica o non raggiungibile')
+}
 server.tool(
   'network_dns',
   'Verifica il DNS dei servizi supportati',
@@ -135,19 +163,21 @@ server.tool(
 )
 server.tool(
   'web_read',
-  'Legge una pagina di documentazione o una scheda Hugging Face',
+  'Legge una pagina web pubblica HTTPS',
   { url: z.string().url() },
   async ({ url }) => {
-    const u = new URL(url)
-    if (
-      u.protocol !== 'https:' ||
-      !hosts.some((h) => h === u.hostname) ||
-      u.port ||
-      u.username ||
-      u.password
-    )
-      throw Error('Origine non supportata')
-    const r = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(15000) })
+    let u = new URL(url)
+    await validateWebUrl(u)
+    let r: Response
+    for (let redirects = 0; ; redirects++) {
+      r = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(15000) })
+      if (![301, 302, 303, 307, 308].includes(r.status)) break
+      if (redirects >= 4) throw Error('Troppi reindirizzamenti')
+      const location = r.headers.get('location')
+      if (!location) throw Error('Reindirizzamento senza destinazione')
+      u = new URL(location, u)
+      await validateWebUrl(u)
+    }
     if (!r.ok || !/text\/|json/.test(r.headers.get('content-type') || ''))
       throw Error('Pagina non leggibile: ' + r.status)
     const reader = r.body!.getReader(),

@@ -70,6 +70,6 @@ L’immagine Alpine contiene Harness client/server, Ollama e le toolchain Node, 
 docker compose up --build
 ```
 
-Apri `http://localhost:8080`. Ollama scarica `llama3.2` al primo avvio; i pesi persistono nel volume `ollama-data`. Il tab **Settings** configura indirizzo e porta del servizio Ollama. I sorgenti dei prototipi sono sotto `workspace/<progetto>/`; il progetto predefinito è `workspace/prototype` e si cambia con `HARNESS_PROJECT`. La shell, l’editor e gli agenti operano nella directory del progetto selezionato. Nel container Playwright è sempre headless.
+Apri `http://localhost:8080/harness/`. L’applicazione è pubblicata sotto `/harness/`; Vite costruisce gli asset con questo prefisso e il preview di produzione serve anche API e terminale WebSocket allo stesso percorso. Ollama scarica `llama3.2` al primo avvio; i pesi persistono nel volume `ollama-data`. Il tab **Settings** configura indirizzo e porta del servizio Ollama. I sorgenti dei prototipi sono sotto `workspace/<progetto>/`; il progetto predefinito è `workspace/prototype` e si cambia con `HARNESS_PROJECT`. La shell, l’editor e gli agenti operano nella directory del progetto selezionato. Nel container Playwright è sempre headless.
 
 Per pubblicazione e aggiornamento remoto vedere gli script `publish.sh`, `deploy.sh` e `deploy-server.sh`. Le istruzioni specifiche del launcher sono in [gwen3.5-9B/README.md](gwen3.5-9B/README.md).

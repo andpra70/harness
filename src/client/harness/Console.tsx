@@ -23,6 +23,7 @@ export default function Harness() {
   const [status, setStatus] = useState('Pronto')
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<Entry>()
+  const [approvals, setApprovals] = useState<Entry[]>([])
   const [sending, setSending] = useState(false)
   const [terminalOpened, setTerminalOpened] = useState(false)
   const [rightTab, setRightTab] = useState<'log' | 'terminal' | 'settings'>('log')
@@ -54,17 +55,18 @@ export default function Harness() {
       .catch(() => setStatus('Ollama non disponibile'))
   }, [])
   useEffect(() => () => controller.current?.abort(), [])
-  async function decide(allow: boolean) {
-    if (!pending || sending) return
+  async function decide(approval: string, allow: boolean) {
+    if (sending) return
     setSending(true)
     try {
       const response = await fetch(import.meta.env.BASE_URL + 'api/harness/decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approval: pending.approval, allow }),
+        body: JSON.stringify({ approval, allow }),
       })
       if (!response.ok) throw Error(await response.text())
-      setPending(undefined)
+      setPending((current) => (current?.approval === approval ? undefined : current))
+      setApprovals((current) => current.filter((entry) => entry.approval !== approval))
     } catch (error) {
       setStatus(String(error))
     } finally {
@@ -102,6 +104,7 @@ export default function Harness() {
     setStatus('In esecuzione')
     setAnswer('')
     setLogs([])
+    setApprovals([])
     try {
       const response = await fetch(import.meta.env.BASE_URL + 'api/harness', {
         method: 'POST',
@@ -123,6 +126,7 @@ export default function Harness() {
           const entry: Entry = JSON.parse(line)
           if (entry.approval) {
             setPending(entry)
+            setApprovals((current) => [...current, entry])
             setRightTab('log')
           }
           if (entry.end) {
@@ -138,6 +142,7 @@ export default function Harness() {
       abort.abort()
     } finally {
       setPending(undefined)
+      setApprovals([])
       setBusy(false)
       controller.current = null
     }
@@ -239,20 +244,6 @@ export default function Harness() {
                   <h2>OPERAZIONI</h2>
                   <output>{pending ? 'Autorizzazione richiesta' : status}</output>
                 </div>
-                {pending && (
-                  <div className="permission">
-                    <strong>{pending.title}</strong>
-                    <pre>{pending.detail}</pre>
-                    <div>
-                      <button disabled={sending} onClick={() => decide(true)}>
-                        Consenti
-                      </button>
-                      <button disabled={sending} onClick={() => decide(false)}>
-                        Nega
-                      </button>
-                    </div>
-                  </div>
-                )}
                 {logs.length === 0 ? (
                   <p>Nessuna operazione nella sessione.</p>
                 ) : (
@@ -268,6 +259,26 @@ export default function Harness() {
                         ) : (
                           <span>{entry.title}</span>
                         )}
+                        {entry.approval &&
+                          approvals.some((item) => item.approval === entry.approval) && (
+                            <div className="permission">
+                              <strong>Autorizza questa operazione · {entry.risk}</strong>
+                              <div>
+                                <button
+                                  disabled={sending}
+                                  onClick={() => decide(entry.approval!, true)}
+                                >
+                                  Consenti
+                                </button>
+                                <button
+                                  disabled={sending}
+                                  onClick={() => decide(entry.approval!, false)}
+                                >
+                                  Nega
+                                </button>
+                              </div>
+                            </div>
+                          )}
                       </li>
                     ))}
                   </ol>
