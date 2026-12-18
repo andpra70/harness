@@ -1,0 +1,16 @@
+services:
+  atlante:
+    build: .
+    ports:
+      - "8080:8080"
+      - "11434:11434"
+    volumes:
+      - ./workspace:/workspace
+      - ollama-data:/root/.ollama
+    environment:
+      HARNESS_PROJECT: ${HARNESS_PROJECT:-prototype}
+      HARNESS_PROJECT_DIR: /workspace/${HARNESS_PROJECT:-prototype}
+    init: true
+
+volumes:
+  ollama-data:

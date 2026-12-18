@@ -1,28 +1,21 @@
-import { harnessApi } from './harness/web/api'
-import { fileURLToPath } from 'node:url'
-import { downloadModel } from './server/download-model'
+import { harnessApi } from './src/server/harness/web/api'
 import { defineConfig } from 'vite'
-
-const schema = fileURLToPath(
-  new URL('./node_modules/onnxruntime-web/lib/onnxjs/ort-schema/protobuf/onnx.js', import.meta.url),
-)
+import { attachTerminal } from './src/server/harness/web/terminal'
 
 const base = process.env.VITE_APP_BASE || '/'
 export default defineConfig({
   base,
   plugins: [
     {
-      name: 'hugging-face-download',
+      name: 'harness-local',
       configureServer(server) {
+        if (server.httpServer) attachTerminal(server.httpServer, base + 'api/harness/terminal')
         server.middlewares.use(base + 'api/harness', harnessApi)
-        server.middlewares.use(base + 'api/model', downloadModel)
       },
       configurePreviewServer(server) {
+        attachTerminal(server.httpServer, base + 'api/harness/terminal')
         server.middlewares.use(base + 'api/harness', harnessApi)
-        server.middlewares.use(base + 'api/model', downloadModel)
       },
     },
   ],
-  resolve: { alias: { 'onnx-schema': schema } },
-  optimizeDeps: { include: ['onnx-schema'] },
 })
