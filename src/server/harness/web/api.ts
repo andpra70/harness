@@ -26,6 +26,11 @@ const activeSessions = new Set<string>()
 const generations = new Map<string, (text: string) => void>()
 let ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
 const settingsPath = resolve(workspaceRoot, '.atlante', 'settings.json')
+const agentsPath = resolve(workspaceRoot, '.atlante', 'agents.json')
+const agentRoles = ['analyst', 'planner', 'developer', 'tester', 'deployer', 'security'] as const
+const defaultAgents = Object.fromEntries(
+  agentRoles.map((role) => [role, { model: '', skill: '' }]),
+)
 try {
   const saved = JSON.parse(await readFile(settingsPath, 'utf8'))
   if (typeof saved.ollamaUrl === 'string') ollamaUrl = saved.ollamaUrl
@@ -98,6 +103,15 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     }
     return
   }
+  if (req.method === 'GET' && req.url === '/agents') {
+    let agents = defaultAgents
+    try {
+      agents = { ...agents, ...JSON.parse(await readFile(agentsPath, 'utf8')) }
+    } catch {}
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(agents))
+    return
+  }
   if (req.url === '/settings' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ ollamaUrl }))
@@ -116,6 +130,18 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         return reply(413, 'Richiesta troppo lunga.')
     }
     const body = JSON.parse(data)
+    if (req.url === '/agents') {
+      if (!body.agents || typeof body.agents !== 'object') return reply(400, 'Configurazione agenti non valida.')
+      const agents = Object.fromEntries(agentRoles.map((role) => {
+        const item = body.agents[role]
+        if (!item || typeof item.model !== 'string' || typeof item.skill !== 'string')
+          throw Error('Configurazione non valida per ' + role)
+        return [role, { model: item.model.slice(0, 200), skill: item.skill.slice(0, 12000) }]
+      }))
+      await mkdir(resolve(workspaceRoot, '.atlante'), { recursive: true })
+      await writeFile(agentsPath, JSON.stringify(agents, null, 2), { mode: 0o600 })
+      return reply(200, JSON.stringify(agents))
+    }
     if (req.url === '/sessions') {
       const session = await createSession(projectDirectory)
       res.writeHead(201, { 'Content-Type': 'application/json' })
@@ -233,6 +259,10 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
             OLLAMA_BASE_URL: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : ollamaUrl,
             PLAYWRIGHT_VISIBLE: process.env.HARNESS_DOCKER === '1' ? '0' : '1',
             HARNESS_SESSION_FILE: sessionFile(projectDirectory, body.sessionId),
+            HARNESS_AGENT_CONFIG: agentsPath,
+            HARNESS_SELECTED_AGENT: ['analyst', 'planner', 'developer', 'tester', 'deployer', 'security'].includes(body.agent)
+              ? body.agent
+              : '',
           },
           detached: true,
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -247,7 +277,16 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     }
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' })
     res.flushHeaders()
+    const operations: Array<{ title: string; detail?: string; time?: string; risk?: string }> = []
     const send = (entry: object) => {
+      const value = entry as { title?: unknown; detail?: unknown; time?: unknown; risk?: unknown }
+      if (typeof value.title === 'string')
+        operations.push({
+          title: value.title,
+          ...(typeof value.detail === 'string' ? { detail: value.detail } : {}),
+          ...(typeof value.time === 'string' ? { time: value.time } : {}),
+          ...(typeof value.risk === 'string' ? { risk: value.risk } : {}),
+        })
       if (!res.destroyed) res.write(JSON.stringify(entry) + '\n')
     }
     const pending = new Set<string>()
@@ -319,6 +358,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
           if (turn) {
             turn.status = clientDisconnected ? 'interrupted' : code === 0 ? 'complete' : 'error'
             turn.assistant = code === 0 ? answer.trim() : ''
+            turn.operations = operations
             turn.updatedAt = new Date().toISOString()
             current.updatedAt = turn.updatedAt
             return saveSession(projectDirectory, current)

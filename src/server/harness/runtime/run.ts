@@ -74,6 +74,20 @@ async function main() {
     throw Error('Modello non installato in Ollama: ' + model)
   }
   log('Modello ' + model + ' · workspace ' + process.cwd())
+  let agentConfig: Record<string, { model?: string; skill?: string }> = {}
+  if (process.env.HARNESS_AGENT_CONFIG) {
+    try {
+      agentConfig = JSON.parse(await readFile(process.env.HARNESS_AGENT_CONFIG, 'utf8'))
+    } catch {}
+  }
+  const defaultSkills: Record<string, string> = {
+    analyst: 'Analizza il problema prima dell’esecuzione. Esplora repository e siti richiesti, ricostruisci struttura, componenti, dipendenze, workflow e relazioni. Produci una mappa sintetica con evidenze e fonti; non modificare file e non eseguire il piano.',
+    planner: 'Scomponi la richiesta in passi verificabili. Pianifica solo file richiesti esplicitamente; per richieste informative non proporre scritture.',
+    developer: 'Opera nel workspace con gli strumenti disponibili. Segui il piano, verifica i risultati MCP e riferisci i file modificati.',
+    tester: 'Verifica il risultato del developer con letture e controlli disponibili. Non modificare file; segnala evidenze, errori e limiti.',
+    deployer: 'Valuta il risultato del tester. Fornisci istruzioni di rilascio solo quando richieste e supportate; non dichiarare deploy eseguiti senza evidenza.',
+    security: 'Esegui solo assessment difensivi autorizzati e non distruttivi. Richiedi perimetro esplicito; non fare stealth, evasione IDS/IPS, exploit, persistenza, accesso a credenziali o esfiltrazione. Fornisci inventario, controlli non invasivi, evidenze redatte e mitigazioni.',
+  }
   const client = new Client({ name: 'harness', version: '1.0.0' })
   const extraClients = new Map<string, Client>()
   try {
@@ -142,15 +156,35 @@ async function main() {
         return result
       })
     }
+    const selectedAgent = process.env.HARNESS_SELECTED_AGENT || ''
+    if (selectedAgent) {
+      const toolsByAgent: Record<string, string[]> = {
+        analyst: ['files_list', 'files_read', 'web_read', 'browser__browser_navigate', 'browser__browser_snapshot'],
+        planner: ['files_list', 'files_read'],
+        developer: ['files_list', 'files_read', 'file_write', 'file_mkdir', 'bash_info', 'system_info'],
+        tester: ['files_list', 'files_read', 'bash_info'],
+        deployer: ['files_list', 'files_read', 'bash_info'],
+        security: ['files_list', 'files_read', 'system_info', 'network_dns'],
+      }
+      const result = await agent(selectedAgent, toolsByAgent[selectedAgent] || [], task)
+      console.log(result)
+      return
+    }
+    const analystReport = await agent(
+      'analyst',
+      ['files_list', 'files_read', 'web_read'],
+      'Analizza la richiesta e il contesto del workspace. Per siti e workflow remoti usa le fonti e gli strumenti di navigazione disponibili quando richiesto. Restituisci: problema, struttura coinvolta, relazioni, workflow, vincoli e domande aperte. Richiesta: ' + task,
+    )
     const planningMessages = [
       {
         role: 'system',
         content:
-          planPrompt +
+          (agentConfig.planner?.skill || defaultSkills.planner) + '\n' + planPrompt +
+          '\nAnalisi contestuale dell’agente analyst:\n' + analystReport +
           '\nUsa la cronologia precedente per risolvere riferimenti e richieste di continuazione.',
       },
       ...contextMessages,
-      { role: 'user', content: task },
+      { role: 'user', content: task + '\n\nAnalisi dell’analyst:\n' + analystReport },
     ]
     log('Progetto · pianificazione · ' + contextTurns.length + ' turni precedenti')
     const planning = await timed('Piano delle scritture', () =>
@@ -158,7 +192,7 @@ async function main() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model,
+          model: agentConfig.planner?.model || model,
           messages: planningMessages,
           format: planSchema,
           stream: false,
@@ -209,7 +243,10 @@ async function main() {
       const evidence: string[] = []
       const explicitlyRequested = names.filter((name) => task.includes(name))
       const used = new Set<string>()
-      const skill = await readFile(import.meta.dirname + '/../../skills/' + role + '.md', 'utf8')
+      const configured = agentConfig[role]
+      const skill =
+        configured?.skill || defaultSkills[role] ||
+        await readFile(import.meta.dirname + '/../../skills/' + role + '.md', 'utf8').catch(() => '')
       const browserInstruction = googleSearchRequested
         ? ' Avvia la ricerca con browser__browser_navigate usando l’URL Google fornito dal sistema; non usare web_read per questa ricerca.'
         : ''
@@ -303,7 +340,7 @@ async function main() {
             ? finalSchema
             : { oneOf: [finalSchema, ...actions] }
         const payload = {
-          model,
+          model: configured?.model || model,
           messages,
           format,
           options: { temperature: 0 },
@@ -363,8 +400,25 @@ async function main() {
           messages.push({ role: 'assistant', content: raw })
           if (next) remaining.shift()
           used.add(action.tool)
-          const record =
-            action.tool + ' ' + JSON.stringify(action.args) + '\n' + toolText(result.content)
+          let record = action.tool + ' ' + JSON.stringify(action.args) + '\n' + toolText(result.content)
+          if (action.tool === 'file_write' && typeof action.args.content === 'string') {
+            const filePath = String(action.args.path)
+            const after = action.args.content as string
+            const beforeText = evidence.find((item) => item.startsWith('files_read ' + JSON.stringify({ path: filePath })))
+            const beforeMatch = beforeText?.match(/\n([\s\S]*)$/)
+            const before = beforeMatch?.[1] || ''
+            const oldLines = before ? before.split('\n') : []
+            const newLines = after ? after.split('\n') : []
+            let prefix = 0
+            while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix++
+            let suffix = 0
+            while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix++
+            record += '\n@@FILE_SUMMARY@@ ' + JSON.stringify({
+              path: filePath,
+              added: newLines.length - prefix - suffix,
+              removed: oldLines.length - prefix - suffix,
+            })
+          }
           evidence.push(record)
           messages.push({ role: 'user', content: 'Risultato MCP: ' + record })
         } catch (e) {
@@ -387,20 +441,18 @@ async function main() {
       )
     }
     const project = await agent(
-      'progetto',
+      'developer',
       ['files_list', 'files_read', 'file_write', 'file_mkdir', 'bash_info', 'system_info'],
       task,
     )
-    const research = await agent(
-      'ricerca',
-      ['network_dns', 'web_read'],
-      task + '\nRapporto progetto:\n' + project,
-    )
+    const research = await agent('tester', ['files_list', 'files_read', 'bash_info'],
+      task + '\nVerifica il lavoro del developer. Rapporto progetto:\n' + project)
     console.log(
       await agent(
-        'sintesi',
+        'deployer',
         [],
-        [task, 'Rapporto progetto', project, 'Rapporto ricerca', research].join('\n\n'),
+        [task, 'Rapporto progetto', project, 'Verifica tester', research,
+          'Indica i passaggi di deploy solo se richiesti e supportati dalle evidenze.'].join('\n\n'),
       ),
     )
   } finally {

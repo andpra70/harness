@@ -9,6 +9,7 @@ export type SessionTurn = {
   status: 'running' | 'complete' | 'error' | 'interrupted'
   createdAt: string
   updatedAt: string
+  operations?: Array<{ title: string; detail?: string; time?: string; risk?: string }>
 }
 
 export type ChatSession = {
