@@ -3,4 +3,5 @@ dist/
 test-results/
 playwright-report/
 *.log
+workspace/**/.atlante/sessions/
 pippo/

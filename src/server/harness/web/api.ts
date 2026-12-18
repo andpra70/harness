@@ -4,6 +4,15 @@ import { createInterface } from 'node:readline'
 import type { Connect } from 'vite'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { resolve, basename } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import {
+  createSession,
+  isSessionId,
+  listSessions,
+  readSession,
+  saveSession,
+  sessionFile,
+} from './sessions'
 
 const workspaceRoot = resolve(process.env.HARNESS_WORKSPACE_ROOT || 'workspace')
 const projectName = process.env.HARNESS_PROJECT || 'prototype'
@@ -12,6 +21,7 @@ if (projectDirectory !== workspaceRoot && projectDirectory.startsWith(workspaceR
   await mkdir(projectDirectory, { recursive: true })
 
 const decisions = new Map<string, (approved: boolean) => void>()
+const activeSessions = new Set<string>()
 
 const generations = new Map<string, (text: string) => void>()
 let ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
@@ -46,6 +56,38 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     )
     return
   }
+  if (req.method === 'GET' && req.url === '/sessions') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(await listSessions(projectDirectory)))
+    return
+  }
+  const sessionMatch = req.url?.match(/^\/sessions\/([^/?]+)$/)
+  if (req.method === 'GET' && sessionMatch) {
+    try {
+      const session = await readSession(projectDirectory, decodeURIComponent(sessionMatch[1]))
+      const sessionKey = projectDirectory + ':' + session.id
+      if (!activeSessions.has(sessionKey)) {
+        const now = new Date().toISOString()
+        let changed = false
+        for (const turn of session.turns) {
+          if (turn.status === 'running') {
+            turn.status = 'interrupted'
+            turn.updatedAt = now
+            changed = true
+          }
+        }
+        if (changed) {
+          session.updatedAt = now
+          await saveSession(projectDirectory, session)
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(session))
+    } catch {
+      reply(404, 'Sessione non trovata.')
+    }
+    return
+  }
   if (req.method === 'GET' && req.url === '/models') {
     try {
       const response = await fetch(ollamaUrl + '/api/tags')
@@ -74,6 +116,12 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         return reply(413, 'Richiesta troppo lunga.')
     }
     const body = JSON.parse(data)
+    if (req.url === '/sessions') {
+      const session = await createSession(projectDirectory)
+      res.writeHead(201, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(session))
+      return
+    }
     if (req.url === '/settings') {
       if (typeof body.ollamaUrl !== 'string') return reply(400, 'Indirizzo Ollama richiesto.')
       let parsed: URL
@@ -141,23 +189,62 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
       typeof model !== 'string'
     )
       return reply(400, 'Specifica un modello Ollama e una richiesta.')
-    const proc = spawn(
-      'node',
-      [resolve(process.cwd(), 'src/server/cli.ts'), '--model', model, '--', task],
-      {
-        cwd: projectDirectory,
-        env: {
-          ...process.env,
-          HARNESS_EVENTS: '1',
-          HARNESS_PROJECT_DIR: projectDirectory,
-          HARNESS_WORKSPACE_ROOT: workspaceRoot,
-          OLLAMA_BASE_URL: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : ollamaUrl,
-          PLAYWRIGHT_VISIBLE: process.env.HARNESS_DOCKER === '1' ? '0' : '1',
+    if (!isSessionId(body.sessionId)) return reply(400, 'Seleziona una sessione valida.')
+    const sessionKey = projectDirectory + ':' + body.sessionId
+    if (activeSessions.has(sessionKey)) return reply(409, 'Sessione già in esecuzione.')
+    activeSessions.add(sessionKey)
+    let session
+    try {
+      session = await readSession(projectDirectory, body.sessionId)
+    } catch {
+      activeSessions.delete(sessionKey)
+      return reply(404, 'Sessione non trovata.')
+    }
+    const timestamp = new Date().toISOString()
+    const turnId = randomUUID()
+    session.turns.push({
+      id: turnId,
+      user: task.trim(),
+      assistant: '',
+      status: 'running',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
+    if (session.title === 'Nuova sessione') session.title = task.trim().slice(0, 60)
+    session.updatedAt = timestamp
+    try {
+      await saveSession(projectDirectory, session)
+    } catch (error) {
+      activeSessions.delete(sessionKey)
+      throw error
+    }
+    let proc: ReturnType<typeof spawn>
+    try {
+      proc = spawn(
+        'node',
+        [resolve(process.cwd(), 'src/server/cli.ts'), '--model', model, '--', task],
+        {
+          cwd: projectDirectory,
+          env: {
+            ...process.env,
+            HARNESS_EVENTS: '1',
+            HARNESS_PROJECT_DIR: projectDirectory,
+            HARNESS_WORKSPACE_ROOT: workspaceRoot,
+            OLLAMA_BASE_URL: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : ollamaUrl,
+            PLAYWRIGHT_VISIBLE: process.env.HARNESS_DOCKER === '1' ? '0' : '1',
+            HARNESS_SESSION_FILE: sessionFile(projectDirectory, body.sessionId),
+          },
+          detached: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
         },
-        detached: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      },
-    )
+      )
+    } catch (error) {
+      activeSessions.delete(sessionKey)
+      session.turns.at(-1)!.status = 'error'
+      session.turns.at(-1)!.updatedAt = new Date().toISOString()
+      await saveSession(projectDirectory, session)
+      return reply(500, 'Avvio dell’agente non riuscito: ' + String(error))
+    }
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' })
     res.flushHeaders()
     const send = (entry: object) => {
@@ -165,8 +252,25 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     }
     const pending = new Set<string>()
     let generation = ''
+    let processClosed = false
+    let clientDisconnected = false
     proc.stdin.on('error', () => {})
     res.on('close', () => {
+      if (!processClosed) {
+        clientDisconnected = true
+        activeSessions.delete(sessionKey)
+        void readSession(projectDirectory, body.sessionId)
+          .then((current) => {
+            const turn = current.turns.find((entry) => entry.id === turnId)
+            if (turn?.status === 'running') {
+              turn.status = 'interrupted'
+              turn.updatedAt = new Date().toISOString()
+              current.updatedAt = turn.updatedAt
+              return saveSession(projectDirectory, current)
+            }
+          })
+          .catch(() => {})
+      }
       for (const approval of pending) {
         const decide = decisions.get(approval)
         decisions.delete(approval)
@@ -207,8 +311,24 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     proc.stdout.setEncoding('utf8').on('data', (chunk) => (answer += chunk))
     proc.on('error', (e) => send({ title: e.message }))
     proc.on('close', (code) => {
-      send({ end: true, ok: code === 0, answer })
-      res.end()
+      processClosed = true
+      activeSessions.delete(sessionKey)
+      void readSession(projectDirectory, body.sessionId)
+        .then((current) => {
+          const turn = current.turns.find((entry) => entry.id === turnId)
+          if (turn) {
+            turn.status = clientDisconnected ? 'interrupted' : code === 0 ? 'complete' : 'error'
+            turn.assistant = code === 0 ? answer.trim() : ''
+            turn.updatedAt = new Date().toISOString()
+            current.updatedAt = turn.updatedAt
+            return saveSession(projectDirectory, current)
+          }
+        })
+        .catch((error) => send({ title: 'Sessione · errore salvataggio · ' + String(error) }))
+        .finally(() => {
+          send({ end: true, ok: code === 0, answer })
+          res.end()
+        })
     })
   } catch {
     reply(400, 'Impossibile leggere la richiesta.')

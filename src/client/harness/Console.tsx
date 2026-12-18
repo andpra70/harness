@@ -14,6 +14,7 @@ type Entry = {
   ok?: boolean
   answer?: string
 }
+type SessionSummary = { id: string; title: string; updatedAt: string }
 export default function Harness() {
   const [models, setModels] = useState<string[]>([])
   const [model, setModel] = useState('')
@@ -29,6 +30,8 @@ export default function Harness() {
   const [rightTab, setRightTab] = useState<'log' | 'terminal' | 'settings'>('log')
   const [ollamaUrl, setOllamaUrl] = useState('http://127.0.0.1:11434')
   const [settingsStatus, setSettingsStatus] = useState('')
+  const [sessions, setSessions] = useState<SessionSummary[]>([])
+  const [sessionId, setSessionId] = useState('')
   const [leftWidth, setLeftWidth] = useState(244)
   const [rightWidth, setRightWidth] = useState(390)
   const controller = useRef<AbortController | null>(null)
@@ -53,6 +56,48 @@ export default function Harness() {
         return loadModels(data.ollamaUrl)
       })
       .catch(() => setStatus('Ollama non disponibile'))
+  }, [])
+  async function loadSession(id: string) {
+    const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions/' + id)
+    if (!response.ok) throw Error(await response.text())
+    const session = await response.json()
+    setSessionId(session.id)
+    setLogs([])
+    setAnswer('')
+  }
+  async function refreshSessions() {
+    const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions')
+    if (!response.ok) throw Error(await response.text())
+    const items: SessionSummary[] = await response.json()
+    setSessions(items)
+    return items
+  }
+  async function createSession() {
+    const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    if (!response.ok) throw Error(await response.text())
+    const session = await response.json()
+    setSessions((current) => [session, ...current])
+    await loadSession(session.id)
+  }
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const items = await refreshSessions()
+        if (!active) return
+        if (items.length) await loadSession(items[0].id)
+        else await createSession()
+      } catch (error) {
+        if (active) setStatus('Sessioni non disponibili: ' + String(error))
+      }
+    })()
+    return () => {
+      active = false
+    }
   }, [])
   useEffect(() => () => controller.current?.abort(), [])
   async function decide(approval: string, allow: boolean) {
@@ -98,6 +143,10 @@ export default function Harness() {
       setStatus('Installa almeno un modello in Ollama')
       return
     }
+    if (!sessionId) {
+      setStatus('Crea o seleziona una sessione')
+      return
+    }
     const abort = new AbortController()
     controller.current = abort
     setBusy(true)
@@ -110,7 +159,7 @@ export default function Harness() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abort.signal,
-        body: JSON.stringify({ model, task, ollamaUrl }),
+        body: JSON.stringify({ model, task, ollamaUrl, sessionId }),
       })
       if (!response.ok) throw Error(await response.text())
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -141,6 +190,10 @@ export default function Harness() {
       setStatus(abort.signal.aborted ? 'Interrotto' : String(error))
       abort.abort()
     } finally {
+      if (sessionId) {
+        await loadSession(sessionId).catch(() => {})
+        await refreshSessions().catch(() => {})
+      }
       setPending(undefined)
       setApprovals([])
       setBusy(false)
@@ -185,7 +238,28 @@ export default function Harness() {
           <button aria-pressed={rightTab === 'log'} onClick={() => setRightTab('log')}>
             Progetto
           </button>
-          <button>Sessione</button>
+          <label className="session-switcher">
+            <span>Sessione</span>
+            <select
+              value={sessionId}
+              disabled={busy}
+              onChange={(event) => void loadSession(event.target.value)}
+            >
+              {sessions.map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void createSession()}
+            title="Nuova sessione"
+          >
+            +
+          </button>
           <button>Modello</button>
           <button
             aria-pressed={rightTab === 'terminal'}
@@ -252,7 +326,7 @@ export default function Harness() {
                       <li key={index}>
                         <time>{entry.time}</time>
                         {entry.detail ? (
-                          <details open>
+                          <details>
                             <summary>{entry.title}</summary>
                             <pre>{entry.detail}</pre>
                           </details>
@@ -261,22 +335,27 @@ export default function Harness() {
                         )}
                         {entry.approval &&
                           approvals.some((item) => item.approval === entry.approval) && (
-                            <div className="permission">
-                              <strong>Autorizza questa operazione · {entry.risk}</strong>
-                              <div>
-                                <button
-                                  disabled={sending}
-                                  onClick={() => decide(entry.approval!, true)}
-                                >
-                                  Consenti
-                                </button>
-                                <button
-                                  disabled={sending}
-                                  onClick={() => decide(entry.approval!, false)}
-                                >
-                                  Nega
-                                </button>
-                              </div>
+                            <div className="permission-actions" aria-label="Autorizza operazione">
+                              <button
+                                className="approve-action"
+                                type="button"
+                                disabled={sending}
+                                onClick={() => decide(entry.approval!, true)}
+                                aria-label="Consenti operazione"
+                                title="Consenti"
+                              >
+                                ✓
+                              </button>
+                              <button
+                                className="deny-action"
+                                type="button"
+                                disabled={sending}
+                                onClick={() => decide(entry.approval!, false)}
+                                aria-label="Nega operazione"
+                                title="Nega"
+                              >
+                                ■
+                              </button>
                             </div>
                           )}
                       </li>
@@ -293,14 +372,17 @@ export default function Harness() {
             </div>
           </section>
           <form className="ai-chat" onSubmit={run}>
-            <div className="panel-title">
+            <div className="chat-caption">
               <span>CHAT AI</span>
-              <small>{model || 'nessun modello'}</small>
-            </div>
-            <fieldset disabled={busy}>
-              <select required value={model} onChange={(e) => setModel(e.target.value)}>
+              <select
+                aria-label="Modello Ollama"
+                required
+                value={model}
+                disabled={busy}
+                onChange={(event) => setModel(event.target.value)}
+              >
                 <option value="" disabled>
-                  Seleziona modello Ollama
+                  Seleziona modello
                 </option>
                 {models.map((name) => (
                   <option key={name} value={name}>
@@ -308,24 +390,42 @@ export default function Harness() {
                   </option>
                 ))}
               </select>
+            </div>
+            <div className="chat-composer">
               <textarea
+                rows={5}
                 required
+                disabled={busy}
                 value={task}
                 onChange={(e) => setTask(e.target.value)}
                 placeholder="Chiedi qualcosa al progetto…"
               />
-            </fieldset>
+              {busy ? (
+                <button
+                  className="chat-send chat-stop"
+                  type="button"
+                  onClick={() => controller.current?.abort()}
+                  aria-label="Interrompi richiesta"
+                  title="Interrompi"
+                >
+                  ■
+                </button>
+              ) : (
+                <button
+                  className="chat-send"
+                  type="submit"
+                  disabled={!task.trim() || !model || !sessionId}
+                  aria-label="Invia messaggio"
+                  title="Invia"
+                >
+                  ↑
+                </button>
+              )}
+            </div>
             {models.length === 0 && (
               <p className="model-warning">
                 Avvia Ollama e installa un modello con <code>ollama pull nome-modello</code>.
               </p>
-            )}
-            {busy ? (
-              <button type="button" onClick={() => controller.current?.abort()}>
-                Interrompi
-              </button>
-            ) : (
-              <button disabled={!task.trim() || !model}>Invia richiesta</button>
             )}
           </form>
           <div

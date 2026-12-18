@@ -38,6 +38,20 @@ async function main() {
   }
   const task = positionals.join(' ').trim()
   if (!task) throw Error('Indica la richiesta, oppure usa --help')
+  let priorTurns: Array<{ user: string; assistant: string; status: string }> = []
+  if (process.env.HARNESS_SESSION_FILE) {
+    const saved = JSON.parse(await readFile(process.env.HARNESS_SESSION_FILE, 'utf8'))
+    if (Array.isArray(saved.turns)) priorTurns = saved.turns
+  }
+  const contextTurns = priorTurns
+    .filter((turn) => turn.status === 'complete' && turn.user && turn.assistant)
+    .slice(-6)
+  const contextText = (value: string) =>
+    value.length > 3000 ? value.slice(0, 3000) + '\n[contenuto precedente abbreviato]' : value
+  const contextMessages = contextTurns.flatMap((turn) => [
+    { role: 'user', content: contextText(turn.user) },
+    { role: 'assistant', content: contextText(turn.assistant) },
+  ])
   let model = values.model
   if (!model) {
     if (!process.stdin.isTTY) throw Error('Specifica --model')
@@ -118,6 +132,8 @@ async function main() {
       }
       log(title + (allowed ? ' · autorizzata' : ' · negata'), '', { risk })
       if (!allowed) throw new PermissionDenied('Esecuzione interrotta. Permesso MCP negato.')
+      if (name.startsWith('browser__') && process.env.PLAYWRIGHT_VISIBLE === '1')
+        log('Playwright · Chromium visibile sul desktop locale')
       return timed(role + ' MCP ' + name, async () => {
         const [prefix, toolName] = name.includes('__') ? name.split('__', 2) : ['', name]
         const result = await (extraClients.get(prefix) ?? client).callTool({
@@ -129,10 +145,16 @@ async function main() {
       })
     }
     const planningMessages = [
-      { role: 'system', content: planPrompt },
+      {
+        role: 'system',
+        content:
+          planPrompt +
+          '\nUsa la cronologia precedente per risolvere riferimenti e richieste di continuazione.',
+      },
+      ...contextMessages,
       { role: 'user', content: task },
     ]
-    log('Progetto · pianificazione', planPrompt + '\n' + task)
+    log('Progetto · pianificazione · ' + contextTurns.length + ' turni precedenti')
     const planning = await timed('Piano delle scritture', () =>
       json(base + '/chat', {
         method: 'POST',
@@ -147,7 +169,6 @@ async function main() {
         }),
       }),
     )
-    log('Piano · risposta Ollama', planning.message.content)
     const targets: WriteTarget[] = JSON.parse(planning.message.content).targets
     if (
       !Array.isArray(targets) ||
@@ -160,12 +181,11 @@ async function main() {
       )
     )
       throw Error('Piano delle scritture non valido.')
+    log('Piano · ' + targets.length + ' operazioni')
     async function agent(role: string, names: string[], request: string) {
       const requestedText = (task + '\n' + request).toLowerCase()
       const browserRequested =
-        /playwright|browser|naviga|navigare|sito web|pagina web|google\.com/.test(requestedText)
-      const visibleBrowserRequested =
-        /playwright visibile|browser visibile|finestra del browser|mostra il browser|visualizza il browser/.test(
+        /playwright|browser|navig|sito web|pagina web|google|internet|online|ricerc|cerc|hotel|albergo|prezz|disponibil|viagg|voli|ristorant/.test(
           requestedText,
         )
       const mailRequested = /email|e-mail|gmail|posta elettronica|inbox/.test(requestedText)
@@ -182,7 +202,7 @@ async function main() {
           : []),
       ]
       names = [...names, ...enabledExternal]
-      log('Agente ' + role + ' · strumenti ' + (names.join(', ') || 'nessuno'))
+      log('Agente ' + role + ' · ' + names.length + ' strumenti disponibili')
       const available = allTools.filter((t) => names.includes(t.name))
       const evidence: string[] = []
       const explicitlyRequested = names.filter((name) => task.includes(name))
@@ -203,6 +223,7 @@ async function main() {
               )
               .join('\n'),
         },
+        ...contextMessages,
         { role: 'user', content: request },
       ]
       const remaining = role === 'progetto' ? [...targets] : []

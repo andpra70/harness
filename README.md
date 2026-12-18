@@ -52,6 +52,8 @@ La CLI e il server MCP sono descritti in [src/server/README.md](src/server/READM
 
 Il flusso web è: `src/client/main.tsx` monta la console, `src/server/harness/web/api.ts` gestisce le richieste, `src/server/harness/runtime` coordina gli agenti e `src/server/harness/mcp` applica i permessi sugli strumenti.
 
+Le chat sono salvate per progetto in `workspace/<progetto>/.atlante/sessions/`. Seleziona una sessione dalla barra superiore per riprendere la conversazione; il modello riceve gli ultimi sei turni completati come contesto. I log operativi restano separati e compatti, con prompt e dettagli espandibili.
+
 ## Modelli
 
 La console e la CLI usano esclusivamente i modelli già presenti nell’istanza Ollama locale. La lista viene letta da `http://127.0.0.1:11434/api/tags`; Atlante non scarica modelli, non gestisce repository GGUF e non usa runtime ONNX nel browser.

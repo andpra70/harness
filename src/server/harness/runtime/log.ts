@@ -38,8 +38,6 @@ export function brief(value: unknown) {
 export async function timed<T>(label: string, operation: () => Promise<T>) {
   const start = Date.now()
   const seconds = () => ((Date.now() - start) / 1000).toFixed(1) + ' s'
-  log(label + ' · avvio')
-  const timer = setInterval(() => log(label + ' · in attesa da ' + seconds()), 10000)
   try {
     const result = await operation()
     log(label + ' · completato in ' + seconds())
@@ -47,7 +45,5 @@ export async function timed<T>(label: string, operation: () => Promise<T>) {
   } catch (error) {
     log(label + ' · errore dopo ' + seconds() + ' · ' + brief(String(error)))
     throw error
-  } finally {
-    clearInterval(timer)
   }
 }
