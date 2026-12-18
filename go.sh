@@ -19,6 +19,14 @@ if [[ ! -d node_modules/node-pty ]]; then
   bun install --ignore-scripts
 fi
 
+if [[ -z "${PLAYWRIGHT_EXECUTABLE_PATH:-}" ]]; then
+  playwright_browser="$(node --input-type=module -e "import { chromium } from 'playwright'; console.log(chromium.executablePath())")"
+  if [[ ! -x "$playwright_browser" ]]; then
+    printf '%s\n' 'Installazione di Chromium per Playwright...'
+    bunx playwright install chromium
+  fi
+fi
+
 bun run terminal:prepare
 
 if command -v curl >/dev/null 2>&1; then

@@ -132,8 +132,6 @@ async function main() {
       }
       log(title + (allowed ? ' · autorizzata' : ' · negata'), '', { risk })
       if (!allowed) throw new PermissionDenied('Esecuzione interrotta. Permesso MCP negato.')
-      if (name.startsWith('browser__') && process.env.PLAYWRIGHT_VISIBLE === '1')
-        log('Playwright · Chromium visibile sul desktop locale')
       return timed(role + ' MCP ' + name, async () => {
         const [prefix, toolName] = name.includes('__') ? name.split('__', 2) : ['', name]
         const result = await (extraClients.get(prefix) ?? client).callTool({
@@ -185,9 +183,12 @@ async function main() {
     async function agent(role: string, names: string[], request: string) {
       const requestedText = (task + '\n' + request).toLowerCase()
       const browserRequested =
+        role === 'ricerca' &&
         /playwright|browser|navig|sito web|pagina web|google|internet|online|ricerc|cerc|hotel|albergo|prezz|disponibil|viagg|voli|ristorant/.test(
           requestedText,
         )
+      const googleSearchRequested =
+        role === 'ricerca' && /google|cerc|ricerc|search|internet|online/.test(requestedText)
       const mailRequested = /email|e-mail|gmail|posta elettronica|inbox/.test(requestedText)
       const webmcpRequested = /webmcp|strumenti della pagina|tool della pagina/.test(requestedText)
       const enabledExternal = [
@@ -202,17 +203,22 @@ async function main() {
           : []),
       ]
       names = [...names, ...enabledExternal]
+      if (googleSearchRequested) names = names.filter((name) => name !== 'web_read')
       log('Agente ' + role + ' · ' + names.length + ' strumenti disponibili')
       const available = allTools.filter((t) => names.includes(t.name))
       const evidence: string[] = []
       const explicitlyRequested = names.filter((name) => task.includes(name))
       const used = new Set<string>()
       const skill = await readFile(import.meta.dirname + '/../../skills/' + role + '.md', 'utf8')
+      const browserInstruction = googleSearchRequested
+        ? ' Avvia la ricerca con browser__browser_navigate usando l’URL Google fornito dal sistema; non usare web_read per questa ricerca.'
+        : ''
       const messages = [
         {
           role: 'system',
           content:
             skill +
+            browserInstruction +
             ' Workspace: ' +
             process.cwd() +
             '. Rispondi con JSON {"final":"testo"} oppure {"tool":"nome","args":{...}}. Strumenti: ' +
@@ -226,6 +232,15 @@ async function main() {
         ...contextMessages,
         { role: 'user', content: request },
       ]
+      if (googleSearchRequested) {
+        const searchUrl = new URL('https://www.google.com/search')
+        searchUrl.searchParams.set('q', task)
+        const result = await execute(role, 'browser__browser_navigate', { url: searchUrl.href })
+        used.add('browser__browser_navigate')
+        const record = 'Ricerca Google ' + searchUrl.href + '\n' + toolText(result.content)
+        evidence.push(record)
+        messages.push({ role: 'user', content: 'Risultato MCP: ' + record })
+      }
       const remaining = role === 'progetto' ? [...targets] : []
       if (role === 'progetto' && !remaining.length) {
         const inspect = async (name: string, path: string) => {

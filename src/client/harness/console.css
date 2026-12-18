@@ -436,28 +436,46 @@
   list-style: none;
 }
 .activity-panel li {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 5px 0;
+  position: relative;
+  min-width: 0;
+  padding: 3px 0;
   border-bottom: 1px solid #222b35;
   color: #bdc7d3;
   font-size: 11px;
 }
 .activity-panel time {
-  flex: 0 0 54px;
+  flex: 0 0 auto;
   color: #667586;
   font:
     10px ui-monospace,
     monospace;
+  white-space: nowrap;
+}
+.log-line,
+.activity-panel summary {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 7px;
+}
+.log-line > span,
+.activity-panel summary > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .activity-panel details {
   min-width: 0;
-  flex: 1;
+  width: 100%;
 }
 .activity-panel summary {
   cursor: pointer;
   color: #c9d5e2;
+  list-style: none;
+}
+.activity-panel summary::-webkit-details-marker {
+  display: none;
 }
 .activity-panel pre,
 .result pre {
@@ -469,8 +487,8 @@
     monospace;
   white-space: pre-wrap;
 }
-.activity-panel li:has(.permission-actions) {
-  position: relative;
+.activity-panel li.approval-required {
+  min-height: 28px;
   padding-right: 54px;
 }
 .permission-actions {
@@ -479,12 +497,6 @@
   right: 2px;
   display: flex;
   gap: 4px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease;
-}
-.activity-panel li:hover .permission-actions,
-.activity-panel li:focus-within .permission-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -506,14 +518,9 @@
 .permission-actions .deny-action {
   color: #ff8c82;
 }
-.permission-actions button:hover {
+.permission-actions button:hover,
+.permission-actions button:focus-visible {
   background: #303b48;
-}
-@media (hover: none) {
-  .permission-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 .terminal {
   display: flex;

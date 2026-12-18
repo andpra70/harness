@@ -35,6 +35,7 @@ export default function Harness() {
   const [leftWidth, setLeftWidth] = useState(244)
   const [rightWidth, setRightWidth] = useState(390)
   const controller = useRef<AbortController | null>(null)
+  const logBottom = useRef<HTMLDivElement>(null)
   async function loadModels(endpoint = ollamaUrl) {
     setOllamaUrl(endpoint)
     const response = await fetch(import.meta.env.BASE_URL + 'api/harness/models')
@@ -100,6 +101,9 @@ export default function Harness() {
     }
   }, [])
   useEffect(() => () => controller.current?.abort(), [])
+  useEffect(() => {
+    if (rightTab === 'log') logBottom.current?.scrollIntoView({ block: 'end' })
+  }, [logs, approvals, answer, rightTab])
   async function decide(approval: string, allow: boolean) {
     if (sending) return
     setSending(true)
@@ -323,15 +327,28 @@ export default function Harness() {
                 ) : (
                   <ol>
                     {logs.map((entry, index) => (
-                      <li key={index}>
-                        <time>{entry.time}</time>
+                      <li
+                        key={index}
+                        className={
+                          entry.approval &&
+                          approvals.some((item) => item.approval === entry.approval)
+                            ? 'approval-required'
+                            : undefined
+                        }
+                      >
                         {entry.detail ? (
                           <details>
-                            <summary>{entry.title}</summary>
+                            <summary>
+                              <time>{entry.time}</time>
+                              <span>{entry.title}</span>
+                            </summary>
                             <pre>{entry.detail}</pre>
                           </details>
                         ) : (
-                          <span>{entry.title}</span>
+                          <div className="log-line">
+                            <time>{entry.time}</time>
+                            <span>{entry.title}</span>
+                          </div>
                         )}
                         {entry.approval &&
                           approvals.some((item) => item.approval === entry.approval) && (
@@ -368,6 +385,7 @@ export default function Harness() {
                     <pre>{answer}</pre>
                   </div>
                 )}
+                <div ref={logBottom} />
               </article>
             </div>
           </section>

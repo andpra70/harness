@@ -14,7 +14,7 @@ bun run terminal:prepare
 ./go.sh
 ```
 
-Il launcher prepara automaticamente il modulo nativo se manca. Per la verifica browser esegui `bunx playwright install chromium` e `bun run test:ui`. Il test avvia e chiude automaticamente Vite sulla porta 5187; simula gli eventi AI, ma esegue i comandi terminale sulla Bash reale. In Docker Compose Chromium usa quello Alpine ed è sempre headless; in locale la finestra è visibile quando richiesta dall’utente.
+Il launcher prepara automaticamente il modulo nativo e Chromium Playwright se mancano. Per la verifica browser esegui `bun run test:ui`. Il test avvia e chiude automaticamente Vite sulla porta 5187; simula gli eventi AI, ma esegue i comandi terminale sulla Bash reale. In Docker Compose Chromium usa quello Alpine ed è sempre headless; in locale la finestra è visibile quando richiesta dall’utente.
 
 Richiede Ollama locale attivo sulla porta 11434, Node.js 24 e Bun per installare le dipendenze. Dalla radice del progetto:
 
