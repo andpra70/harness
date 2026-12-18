@@ -159,7 +159,7 @@ async function main() {
     const selectedAgent = process.env.HARNESS_SELECTED_AGENT || ''
     if (selectedAgent) {
       const toolsByAgent: Record<string, string[]> = {
-        analyst: ['files_list', 'files_read', 'web_read', 'bash_info', 'system_info', 'browser__browser_navigate', 'browser__browser_snapshot'],
+        analyst: ['files_list', 'files_read', 'web_read', 'site_mirror', 'bash_info', 'system_info', 'browser__browser_navigate', 'browser__browser_snapshot'],
         planner: ['files_list', 'files_read'],
         developer: ['files_list', 'files_read', 'file_write', 'file_mkdir', 'bash_info', 'system_info'],
         tester: ['files_list', 'files_read', 'bash_info'],

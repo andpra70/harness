@@ -203,5 +203,70 @@ server.tool(
     )
   },
 )
+server.tool(
+  'site_mirror',
+  'Copia pagine HTML pubbliche dello stesso host nel workspace e produce sitemap.json. Limite massimo 20 pagine e profondità 2.',
+  {
+    url: z.string().url(),
+    outputDir: z.string().min(1).max(180),
+    maxPages: z.number().int().min(1).max(20).default(10),
+    maxDepth: z.number().int().min(0).max(2).default(1),
+  },
+  async ({ url, outputDir, maxPages, maxDepth }) => {
+    const origin = new URL(url)
+    await validateWebUrl(origin)
+    const robots = await fetch(new URL('/robots.txt', origin), { signal: AbortSignal.timeout(10000) }).catch(() => undefined)
+    if (robots?.ok) {
+      const rules = await robots.text()
+      if (/User-agent:\s*\*[^]*?Disallow:\s*\//i.test(rules))
+        throw Error('Il sito vieta la scansione tramite robots.txt')
+    }
+    const queue: Array<{ url: URL; depth: number }> = [{ url: origin, depth: 0 }]
+    const seen = new Set<string>()
+    const pages: Array<{ url: string; path: string; title: string; links: string[]; status: number }> = []
+    while (queue.length && pages.length < maxPages) {
+      const current = queue.shift()!
+      current.url.hash = ''
+      const canonical = current.url.href
+      if (seen.has(canonical) || current.url.origin !== origin.origin) continue
+      seen.add(canonical)
+      await validateWebUrl(current.url)
+      const response = await fetch(current.url, { redirect: 'follow', signal: AbortSignal.timeout(15000) })
+      const contentType = response.headers.get('content-type') || ''
+      if (!response.ok || !contentType.includes('text/html')) continue
+      const html = (await response.text()).slice(0, 512 * 1024)
+      const title = html.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1]?.replace(/<[^>]+>/g, '').trim() || current.url.pathname
+      const links: string[] = []
+      for (const match of html.matchAll(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>/gi)) {
+        try {
+          const link = new URL(match[1], current.url)
+          link.hash = ''
+          if (link.origin === origin.origin && /^https?:$/.test(link.protocol)) {
+            links.push(link.href)
+            if (current.depth < maxDepth && !seen.has(link.href)) queue.push({ url: link, depth: current.depth + 1 })
+          }
+        } catch {}
+      }
+      const relativePath = current.url.pathname.replace(/^\\/+|\\/+$/g, '') || 'index'
+      const safePath = relativePath.split('/').map((part) => decodeURIComponent(part).replace(/[^a-zA-Z0-9._-]/g, '_')).join('/')
+      const filePath = outputDir.replace(/\\/+$/g, '') + '/' + safePath + (safePath.endsWith('.html') ? '' : '.html')
+      const readable = html
+        .replace(/<(script|style|noscript)\\b[^>]*>[\\s\\S]*?<\\/\\1>/gi, ' ')
+        .replace(/<\\/(p|div|h[1-6]|li|br|tr)>/gi, '\\n')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/\\s+/g, ' ')
+        .trim()
+      await writeSource(filePath, '<!-- Source: ' + canonical + ' -->\\n<title>' + title.replace(/[<>]/g, '') + '</title>\\n' + readable + '\\n')
+      pages.push({ url: canonical, path: filePath, title, links: [...new Set(links)], status: response.status })
+    }
+    const sitemapPath = outputDir.replace(/\\/+$/g, '') + '/sitemap.json'
+    await writeSource(sitemapPath, JSON.stringify({ origin: origin.origin, capturedAt: new Date().toISOString(), maxPages, maxDepth, pages }, null, 2))
+    return reply(JSON.stringify({ savedPages: pages.length, sitemap: sitemapPath, pages }, null, 2))
+  },
+)
 await server.connect(new StdioServerTransport())
 process.stdin.resume()
