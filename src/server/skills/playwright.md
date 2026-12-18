@@ -1,5 +1,7 @@
 # Navigazione web con Playwright
 
+Tool MCP e formati JSON: `browser_navigate` (`{"url":"https://..."}`), `browser_snapshot` (`{}`), `browser_click` (`{"name":"testo accessibile esatto"}`), `browser_fill` (`{"label":"etichetta accessibile","value":"testo"}`), `browser_press` (`{"key":"Enter"}`), `browser_close` (`{}`). Ogni tool restituisce testo; navigazione e snapshot includono titolo, URL e testo visibile. Verifica con snapshot dopo ogni azione che cambia pagina.
+
 Usa il server MCP `src/server/harness/mcp/playwright.ts` per navigare pagine web, leggere il contenuto visibile e interagire con controlli accessibili.
 
 - Apri una pagina con `browser_navigate`; usa `browser_snapshot` per rileggerla dopo ogni azione che cambia la pagina.

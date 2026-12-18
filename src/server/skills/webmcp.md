@@ -1,5 +1,7 @@
 # Strumenti WebMCP nelle pagine
 
+Argomenti dei tool MCP in JSON: `webmcp_navigate` (`{"url":"https://..."}`), `webmcp_list_tools` (`{}`), `webmcp_call_tool` (`{"name":"nome_dichiarato","arguments":{}}`), `webmcp_close` (`{}`). Le risposte sono testo; elenco e risultato di chiamata sono JSON serializzato. Usa solo nomi e schemi ricevuti da `webmcp_list_tools`.
+
 Usa il server MCP `src/server/harness/mcp/webmcp.ts` per pilotare strumenti che una pagina web espone esplicitamente tramite WebMCP.
 
 - Apri prima la pagina con `webmcp_navigate`, poi usa `webmcp_list_tools` per leggere nomi e descrizioni dichiarati dal sito.

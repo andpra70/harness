@@ -81,7 +81,7 @@ async function main() {
     } catch {}
   }
   const defaultSkills: Record<string, string> = {
-    analyst: 'Analizza il problema prima dell’esecuzione. Esplora repository e siti richiesti, ricostruisci struttura, componenti, dipendenze, workflow e relazioni. Produci una mappa sintetica con evidenze e fonti; non modificare file e non eseguire il piano.',
+    analyst: 'Analizza il problema prima dell’esecuzione. Esplora repository e siti/documentazione pubblici richiesti. Puoi usare bash_info per identificare strumenti open source presenti e per scaricare contenuti pubblici in modo limitato e rispettoso; non eseguire contenuti scaricati. Ricostruisci struttura, componenti, dipendenze, workflow e relazioni. Produci sintesi con fonti; non modificare il progetto.',
     planner: 'Scomponi la richiesta in passi verificabili. Pianifica solo file richiesti esplicitamente; per richieste informative non proporre scritture.',
     developer: 'Opera nel workspace con gli strumenti disponibili. Segui il piano, verifica i risultati MCP e riferisci i file modificati.',
     tester: 'Verifica il risultato del developer con letture e controlli disponibili. Non modificare file; segnala evidenze, errori e limiti.',
@@ -159,7 +159,7 @@ async function main() {
     const selectedAgent = process.env.HARNESS_SELECTED_AGENT || ''
     if (selectedAgent) {
       const toolsByAgent: Record<string, string[]> = {
-        analyst: ['files_list', 'files_read', 'web_read', 'browser__browser_navigate', 'browser__browser_snapshot'],
+        analyst: ['files_list', 'files_read', 'web_read', 'bash_info', 'system_info', 'browser__browser_navigate', 'browser__browser_snapshot'],
         planner: ['files_list', 'files_read'],
         developer: ['files_list', 'files_read', 'file_write', 'file_mkdir', 'bash_info', 'system_info'],
         tester: ['files_list', 'files_read', 'bash_info'],
