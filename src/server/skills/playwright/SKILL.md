@@ -1,6 +1,6 @@
 ---
 name: playwright
-description: Naviga pagine web e interagisci con moduli e controlli tramite Playwright MCP.
+description: Cerca su Internet con SearXNG, naviga i risultati e interagisci con pagine e moduli tramite Playwright MCP.
 ---
 
 # Navigazione web con Playwright
@@ -9,7 +9,9 @@ Tool MCP e formati JSON: `browser_navigate` (`{"url":"https://..."}`), `browser_
 
 In Atlante, invoca `mcp_playwright_browser_navigate` con l’URL della pagina e aspetta il risultato. Usa `mcp_playwright_browser_snapshot` per rileggerla. Per gli altri strumenti usa `mcp_execute` con `mcp.call('playwright', nome, argomenti)`. Una promessa nella risposta non apre il browser.
 
-Quando l’utente indica una località anziché un URL, apri un sito pertinente e cerca la località usando la pagina risultante. Per il meteo, identifica la località e la data delle previsioni dal sito. Riporta l’URL effettivamente aperto e gli eventuali errori di navigazione.
+Se la richiesta richiede di cercare un sito o informazioni su Internet e l’utente non ha fornito un URL, inizia con `mcp_playwright_browser_search`, passando `{"query":"..."}`. Il tool cerca su SearXNG e restituisce titoli e URL reali. Apri un risultato pertinente con `mcp_playwright_browser_navigate`. Usa un URL fornito dall’utente direttamente quando la richiesta è di visitarlo. Se SearXNG non risponde o non ha risultati, riporta l’esito e riformula la query se opportuno.
+
+Per esempio, per le previsioni di Bologna cerca `meteo Bologna previsioni` con SearXNG, poi apri un risultato pertinente e identifica la località e la data delle previsioni sul sito. Riporta l’URL effettivamente aperto e gli eventuali errori di navigazione.
 
 - Apri una pagina con `browser_navigate`; usa `browser_snapshot` per rileggerla dopo ogni azione che cambia la pagina.
 - Interagisci per nome accessibile con `browser_click`, `browser_fill` e `browser_press`.

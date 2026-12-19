@@ -20,4 +20,4 @@ fi
 
 bun run terminal:prepare
 bun run build
-exec bunx vite preview --host 0.0.0.0 --port 8080 --strictPort
+exec bun x vite preview --host 0.0.0.0 --port 8080 --strictPort

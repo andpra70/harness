@@ -1,7 +1,9 @@
 # Launcher Qwen3.5 9B
 
-Richiede Bash e Ollama installato. Dalla radice esegui `./gwen3.5-9B/run-ollama.sh` per aprire la chat, oppure aggiungi un prompt come argomento. Il launcher usa la variante Q4_K_M del repository Abiray; la variabile QUANT seleziona un altro tag pubblicato. Il primo avvio può richiedere il download dei pesi.
+Richiede Bash e Ollama installato. Dalla radice esegui `./servizi/gwen3.5-9B/run-ollama.sh` per aprire la chat, oppure aggiungi un prompt come argomento. Il launcher usa la variante Q4_K_M del repository Abiray; la variabile QUANT seleziona un altro tag pubblicato. Il primo avvio può richiedere il download dei pesi.
 
+
+Usa `./servizi/gwen3.5-9B/run-ollama.sh --serve` per avviare solo il server Ollama senza avviare una chat o scaricare un modello.
 
 ## WebGPU
 

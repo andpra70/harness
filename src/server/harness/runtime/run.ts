@@ -116,6 +116,17 @@ async function main() {
       checkCompletion: (successfulCalls) => {
         if (
           /^\/skill:playwright(?:\s|$)/.test(task) &&
+          !/https?:\/\//i.test(request) &&
+          /\b(cerca|ricerca|trova|naviga|apri|visita|vai|search|find|navigate|open|visit)\b/i.test(request) &&
+          !successfulCalls.some(({ name, arguments: args }) =>
+            name === 'mcp_playwright_browser_search' ||
+            (name === 'mcp_execute' && /\bbrowser_search\b/.test(String(args.script))),
+          )
+        )
+          return 'La richiesta richiede di trovare una pagina o informazioni sul web. Usa mcp_playwright_browser_search con una query pertinente prima di scegliere un risultato.'
+
+        if (
+          /^\/skill:playwright(?:\s|$)/.test(task) &&
           /\b(naviga|apri|visita|vai|navigate|open|visit)\b/i.test(request) &&
           !successfulCalls.some(({ name, arguments: args }) =>
             name === 'mcp_playwright_browser_navigate' ||

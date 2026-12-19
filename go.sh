@@ -29,16 +29,59 @@ fi
 
 bun run terminal:prepare
 
-if command -v curl >/dev/null 2>&1; then
-  if curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-    printf '%s\n' 'Ollama rilevato su http://127.0.0.1:11434.'
-  else
-    printf '%s\n' 'Avviso: Ollama non risponde su http://127.0.0.1:11434.' >&2
-    printf '%s\n' 'La chat richiede Ollama; editor e terminale sono disponibili comunque.' >&2
+if ! command -v curl >/dev/null 2>&1; then
+  printf '%s\n' 'Errore: curl è necessario per verificare la disponibilità dei servizi.' >&2
+  exit 1
+fi
+
+export OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
+export OLLAMA_BASE_URL="${OLLAMA_BASE_URL:-http://$OLLAMA_HOST}"
+export SEARXNG_BASE_URL="${SEARXNG_BASE_URL:-http://127.0.0.1:${SEARXNG_PORT:-8080}}"
+
+ollama_pid=''
+cleanup() {
+  if [[ -n "$ollama_pid" ]]; then
+    kill "$ollama_pid" 2>/dev/null || true
+    wait "$ollama_pid" 2>/dev/null || true
   fi
+}
+trap cleanup EXIT
+
+ollama_available() {
+  curl -fsS --max-time 2 "${OLLAMA_BASE_URL%/}/api/tags" >/dev/null 2>&1
+}
+
+if ! ollama_available; then
+  if [[ "$OLLAMA_BASE_URL" != "http://$OLLAMA_HOST" ]]; then
+    printf 'Ollama non risponde su %s.\n' "$OLLAMA_BASE_URL" >&2
+    exit 1
+  fi
+  printf 'Avvio di Ollama su %s...\n' "$OLLAMA_BASE_URL"
+  "$project_dir/servizi/gwen3.5-9B/run-ollama.sh" --serve &
+  ollama_pid=$!
+  for ((attempt=0; attempt<30; attempt++)); do
+    if ollama_available || ! kill -0 "$ollama_pid" 2>/dev/null; then break; fi
+    sleep 1
+  done
+fi
+
+if ! ollama_available; then
+  printf 'Ollama non risponde su %s.\n' "$OLLAMA_BASE_URL" >&2
+  exit 1
+fi
+printf 'Ollama disponibile su %s.\n' "$OLLAMA_BASE_URL"
+
+if [[ "$SEARXNG_BASE_URL" == "http://127.0.0.1:${SEARXNG_PORT:-8080}" ]]; then
+  "$project_dir/servizi/searxng/run.sh"
+elif ! curl -fsS --max-time 5 "${SEARXNG_BASE_URL%/}/" >/dev/null; then
+  printf 'SearXNG non risponde su %s.\n' "$SEARXNG_BASE_URL" >&2
+  exit 1
 fi
 
 mkdir -p workspace/prototype
 
 printf '%s\n' 'Avvio della console Atlante...'
-exec bun run dev
+if [[ -z "$ollama_pid" ]]; then
+  exec bun run dev
+fi
+bun run dev

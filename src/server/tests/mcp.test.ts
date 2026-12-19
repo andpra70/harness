@@ -35,6 +35,7 @@ async function connect(
       HARNESS_PROJECT_DIR: workspace,
       GMAIL_ACCESS_TOKEN: token,
       PLAYWRIGHT_VISIBLE: '0',
+      SEARXNG_BASE_URL: 'https://mcp.test',
       ...(process.env.PLAYWRIGHT_BROWSERS_PATH
         ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }
         : {}),
@@ -159,6 +160,7 @@ test('MCP Gmail richiede il token', async (context) => {
 test('MCP Playwright naviga e interagisce con un modulo', { timeout: 45000 }, async (context) => {
   const { call } = await connect(context, 'mcp/playwright', 'mcp-browser', [
     'browser_navigate',
+    'browser_search',
     'browser_snapshot',
     'browser_click',
     'browser_fill',
@@ -167,6 +169,9 @@ test('MCP Playwright naviga e interagisce con un modulo', { timeout: 45000 }, as
   ])
   await call('browser_navigate', { url: 'file:///tmp/test.html' }, /Protocollo/)
   try {
+    const search = JSON.parse(await call('browser_search', { query: 'Bologna & pioggia' }))
+    assert.equal(new URL(search.searchUrl).searchParams.get('q'), 'Bologna & pioggia')
+    assert.deepEqual(search.results, [{ title: 'Bologna', url: 'https://meteo.test/bologna' }])
     assert.match(await call('browser_navigate', { url: 'https://mcp.test/' }), /Modulo MCP/)
     await call('browser_fill', { label: 'Nome', value: 'Ada' })
     await call('browser_click', { name: 'Conferma' })
@@ -221,5 +226,6 @@ test('la configurazione predefinita espone Playwright senza una cache MCP', asyn
   assert.ok(navigate)
   assert.deepEqual(navigate.parameters.required, ['url'])
   assert.ok(adapter.directTools.some(({ name }) => name === 'mcp_playwright_browser_snapshot'))
+  assert.ok(adapter.directTools.some(({ name }) => name === 'mcp_playwright_browser_search'))
   await assert.rejects(navigate.execute({ url: 'file:///tmp/test.html' }), /Protocollo URL/)
 })

@@ -9,6 +9,14 @@ chromium.launch = async (options) => {
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
       if (url.origin !== 'https://mcp.test') return route.abort()
+      if (url.pathname === '/search') {
+        if (url.searchParams.get('q') !== 'Bologna & pioggia')
+          return route.fulfill({ status: 400, body: 'Query inattesa' })
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<title>SearXNG</title><article class="result"><h3><a href="https://meteo.test/bologna">Bologna</a></h3></article>',
+        })
+      }
       const capability =
         url.pathname === '/tools'
           ? `
