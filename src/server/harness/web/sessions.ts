@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 export type SessionTurn = {
@@ -61,6 +61,12 @@ export async function createSession(projectDirectory: string): Promise<ChatSessi
   }
   await saveSession(projectDirectory, session)
   return session
+}
+
+export async function deleteSession(projectDirectory: string, id: string) {
+  const target = sessionFile(projectDirectory, id)
+  await rm(target.replace(/\.json$/, '.jsonl'), { force: true })
+  await rm(target, { force: true })
 }
 
 export async function listSessions(projectDirectory: string) {

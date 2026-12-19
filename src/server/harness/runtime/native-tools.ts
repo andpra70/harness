@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolve, relative, sep } from 'node:path'
 import type { AgentTool } from './agent-loop.ts'
-import { isExcludedName } from '../mcp/source-name.ts'
-import { readSource, writeSource } from '../mcp/workspace.ts'
+import { isExcludedName } from '../../mcp/source-name.ts'
+import { readSource, writeSource } from '../../mcp/workspace.ts'
 
 const execFileAsync = promisify(execFile)
 export function nativeTools(cwd: string): AgentTool[] {

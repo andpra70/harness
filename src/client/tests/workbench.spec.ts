@@ -93,3 +93,38 @@ test('chat fissata, log scrollabili, splitter e shell Bash persistente', async (
   await page.setViewportSize({ width: 1100, height: 700 })
   expect((await chat.boundingBox())!.y + (await chat.boundingBox())!.height).toBeCloseTo(700, 0)
 })
+
+test('il cestino elimina la sessione selezionata dopo conferma', async ({ page }) => {
+  await page.goto('http://127.0.0.1:5187/harness/')
+  const switcher = page.getByLabel('Sessione', { exact: true })
+  await expect(switcher).not.toHaveValue('')
+  const previous = await switcher.inputValue()
+  await page.getByTitle('Nuova sessione').click()
+  await expect(switcher).not.toHaveValue(previous)
+  const created = await switcher.inputValue()
+  const trash = page.getByRole('button', { name: 'Elimina sessione' })
+
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await trash.click()
+  await expect(switcher).toHaveValue(created)
+
+  page.once('dialog', (dialog) => dialog.accept())
+  const deleted = page.waitForResponse(
+    (response) => response.request().method() === 'DELETE' && response.url().endsWith('/' + created),
+  )
+  await trash.click()
+  expect((await deleted).status()).toBe(204)
+  await expect(switcher.locator('option[value="' + created + '"]')).toHaveCount(0)
+  await expect(switcher).toHaveValue(previous)
+})
+
+test('il selettore Skill inserisce il comando nel turno corrente', async ({ page }) => {
+  await page.goto('http://127.0.0.1:5187/harness/')
+  const composer = page.locator('.ai-chat textarea')
+  const skill = page.getByRole('combobox', { name: 'Skill', exact: true })
+  await composer.fill('Verifica i test')
+  await skill.selectOption('developer')
+  await expect(composer).toHaveValue('/skill:developer Verifica i test')
+  await skill.selectOption('')
+  await expect(composer).toHaveValue('Verifica i test')
+})

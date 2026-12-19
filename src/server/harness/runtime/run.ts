@@ -1,11 +1,9 @@
-import { createInterface } from 'node:readline/promises'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { randomUUID } from 'node:crypto'
-import { log } from './log.ts'
 import { runAgentLoop, type AgentEvent, type AgentMessage } from './agent-loop.ts'
 import { loadAgentInstructions } from './instructions.ts'
+import { discoverSkills, prepareSkills } from './skills.ts'
 import { nativeTools } from './native-tools.ts'
 import { ollamaComplete } from './provider.ts'
 import { createMcpAdapter } from './mcp-adapter.ts'
@@ -19,7 +17,7 @@ process.on('SIGUSR1', () => requestCompactCurrent())
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2),
   allowPositionals: true,
-  options: { model: { type: 'string' }, help: { type: 'boolean' }, list: { type: 'boolean' } },
+  options: { model: { type: 'string' } },
 })
 async function json(url: string) {
   const response = await fetch(url, { signal: AbortSignal.timeout(30000) })
@@ -28,40 +26,20 @@ async function json(url: string) {
 }
 async function main() {
   const base = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '')
-  if (values.help) {
-    console.log('node src/server/cli.ts [--list] --model NOME_OLLAMA "richiesta"')
-    return
-  }
-  if (values.list) {
-    const installed = await json(base + '/api/tags')
-    console.log(installed.models.map((item: { name: string }) => item.name).join('\n'))
-    return
-  }
   const task = positionals.join(' ').trim()
-  if (!task) throw Error('Indica la richiesta, oppure usa --help')
-  let model = values.model
-  if (!model) {
-    if (!process.stdin.isTTY) throw Error('Specifica --model')
-    const installed = await json(base + '/api/tags')
-    const names = installed.models.map((item: { name: string }) => item.name)
-    names.forEach((name: string, index: number) => console.error(index + 1, name))
-    const prompt = createInterface({ input: process.stdin, output: process.stderr })
-    try {
-      model = names[Number(await prompt.question('Modello: ')) - 1]
-    } finally {
-      prompt.close()
-    }
-  }
-  if (!model) throw Error('Modello non selezionato')
+  const model = values.model
+  const eventLog = process.env.HARNESS_EVENT_LOG
+  if (!task || !model || !eventLog) throw Error('Parametri di esecuzione incompleti')
   const installed = await json(base + '/api/tags')
   if (
     !installed.models.some(
-      (item: { name: string }) => item.name.toLowerCase() === model!.toLowerCase(),
+      (item: { name: string }) => item.name.toLowerCase() === model.toLowerCase(),
     )
   )
     throw Error('Modello non installato in Ollama: ' + model)
   const cwd = resolve(process.env.HARNESS_PROJECT_DIR || process.cwd())
   const instructions = await loadAgentInstructions(cwd)
+  const skills = await prepareSkills(await discoverSkills(cwd), task)
   const mcp = await createMcpAdapter(cwd)
   const basePrompt =
     'Sei un agente di coding. Risolvi la richiesta usando solo gli strumenti necessari. Per elencare file chiama direttamente il tool MCP workspace files_list (esposto tra i tool disponibili); usa read per leggerli. Se il tool MCP non è disponibile, usa bash con ls o find. Modifica solo quanto richiesto e verifica il risultato. Gli strumenti read, write, edit e bash operano nella directory del progetto; usa percorsi relativi. Rispondi in modo conciso con risultati e verifiche.'
@@ -77,22 +55,30 @@ async function main() {
           },
         ]
       : []),
-    { role: 'user', content: task },
+    ...(skills.catalog.length
+      ? [{
+          role: 'system' as const,
+          content: 'Carica con read_skill le skill pertinenti prima di seguirne le istruzioni. ' +
+            'Il catalogo contiene solo metadati. I percorsi delle risorse di una skill sono relativi alla sua directory.\n' +
+            JSON.stringify(skills.catalog),
+        }]
+      : []),
+    { role: 'user', content: skills.task },
   ]
   const controller = new AbortController()
   process.once('SIGINT', () => controller.abort('SIGINT'))
   process.once('SIGTERM', () => controller.abort('SIGTERM'))
-  const tools = [...nativeTools(cwd), ...mcp.directTools, ...(mcp.tool ? [mcp.tool] : [])]
-  const eventLog =
-    process.env.HARNESS_EVENT_LOG || resolve(cwd, '.atlante', 'sessions', randomUUID() + '.jsonl')
+  const tools = [
+    ...nativeTools(cwd),
+    ...mcp.directTools,
+    ...(mcp.tool ? [mcp.tool] : []),
+    ...(skills.tool ? [skills.tool] : []),
+  ]
   let rootParentId: string | null = null
-  if (process.env.HARNESS_EVENT_LOG) {
-    try {
-      const rows = (await readFile(process.env.HARNESS_EVENT_LOG, 'utf8')).trim().split('\n')
-      rootParentId = JSON.parse(rows.at(-1) || 'null')?.id || null
-    } catch {}
-  }
-  if (process.env.HARNESS_EVENTS !== '1') log('Modello ' + model + ' · workspace ' + cwd)
+  try {
+    const rows = (await readFile(eventLog, 'utf8')).trim().split('\n')
+    rootParentId = JSON.parse(rows.at(-1) || 'null')?.id || null
+  } catch {}
   let updated: AgentMessage[]
   try {
     ;({ messages: updated } = await runAgentLoop({
@@ -117,10 +103,9 @@ async function main() {
           const delta = deltaBuffer
           deltaBuffer = ''
           onDelta(delta)
-          if (process.env.HARNESS_EVENTS !== '1') process.stderr.write(delta)
         }
         try {
-          return await ollamaComplete(base, model!, context, availableTools, signal, (delta) => {
+          return await ollamaComplete(base, model, context, availableTools, signal, (delta) => {
             deltaBuffer += delta
             if (!deltaTimer) deltaTimer = setTimeout(() => {
               deltaTimer = undefined
@@ -135,7 +120,7 @@ async function main() {
       summarize: async (older, signal) => {
         const summary = await ollamaComplete(
           base,
-          model!,
+          model,
           [
             {
               role: 'system',
@@ -150,7 +135,6 @@ async function main() {
         return summary.content
       },
       emit: (event: AgentEvent) => {
-        if (process.env.HARNESS_EVENTS !== '1') return
         if (event.type === 'stream_delta') {
           console.error(JSON.stringify({ delta: String(event.text || '') }))
           return
@@ -174,6 +158,7 @@ async function main() {
             write: 'Scrive',
             edit: 'Modifica',
             bash: 'Esegue comando',
+            read_skill: 'Carica skill',
             mcp_execute: 'Usa strumenti MCP',
           }
           const title =
@@ -205,7 +190,11 @@ async function main() {
       },
     }))
   } finally {
-    await mcp.close()
+    try {
+      await mcp.close()
+    } finally {
+      process.stdin.destroy()
+    }
   }
   const answer =
     [...updated].reverse().find((message) => message.role === 'assistant' && !message.toolCalls)

@@ -2,7 +2,7 @@
   "mcpServers": {
     "workspace": {
       "command": "node",
-      "args": ["${HARNESS_REPO_ROOT}/src/server/harness/mcp/server.ts"],
+      "args": ["${HARNESS_REPO_ROOT}/src/server/mcp/server.ts"],
       "summary": "Workspace del progetto selezionato: files_list elenca file e directory, files_read legge un file; file_write e file_mkdir modificano il workspace. Usa mcp.tools('workspace') per gli schemi completi.",
       "keepAlive": true,
       "directTools": ["files_list", "files_read"],

@@ -2,14 +2,7 @@
 
 ## Esecuzione
 
-Richiede Node.js 24 o successivo, Bun per installare le dipendenze e Ollama attivo. Dalla radice del repository:
-
-```bash
-node src/server/cli.ts --list
-node src/server/cli.ts --model llama3.2 "Esamina il progetto e spiegami come avviarlo"
-```
-
-La console avvia lo stesso runtime nella directory del progetto selezionato. Il task corrente è il contesto iniziale; non vengono aggiunti automaticamente i turni precedenti.
+La console web avvia il runtime nella directory del progetto selezionato. Il task corrente è il contesto iniziale; non vengono aggiunti automaticamente i turni precedenti.
 
 ## Loop, strumenti e istruzioni
 
@@ -57,3 +50,13 @@ I trasporti supportati sono stdio, Streamable HTTP e SSE. `approveTools: "destru
 Le sessioni si trovano in `workspace/<progetto>/.atlante/sessions/`. Ogni esecuzione aggiunge righe JSONL con `id` e `parentId` per messaggi, chiamate, risultati, cambi modello e compattazioni. L’append-only log si affianca al riepilogo JSON usato dalla console.
 
 Per il server MCP standalone e l’interfaccia web vedere gli entrypoint `src/server/mcp-server.ts` e `src/server/serve.ts`. La console si avvia con `bun run dev` e si apre su `http://localhost:5173/harness`.
+
+## Skill
+
+Ogni skill è una directory con un file `SKILL.md` in formato Agent Skills. Il frontmatter YAML contiene almeno `name` e `description`. Conserva risorse, riferimenti e script nella stessa directory.
+
+Il runtime cerca le skill del progetto in `.pi/skills/` e `.agents/skills/` dalla directory selezionata fino alla radice Git, quindi in `~/.pi/agent/skills/`, `~/.agents/skills/`, nelle skill incluse con Atlante e nel catalogo Anthropic installato. In caso di omonimia prevale la prima corrispondenza. Le directory vengono visitate ricorsivamente e le directory di Pi accettano anche file Markdown con frontmatter direttamente al loro interno.
+
+Il modello riceve nome, descrizione e percorso e usa `read_skill` per leggere la skill pertinente. Usa il selettore **Skill** nella chat o scrivi `/skill:developer Prepara il rilascio 1.2.3` per caricarla esplicitamente. Il flag `disable-model-invocation: true` riserva la skill all’invocazione esplicita. Le skill possono descrivere l’uso di strumenti MCP configurati nel progetto.
+
+Dalla radice del repository, `bun run skills:install` scarica la revisione fissata di [Anthropic Skills](https://github.com/anthropics/skills) in `.atlante/anthropic-skills/`, mantenendo licenze e risorse originali. Ricarica la console per aggiornare il selettore. Il catalogo è locale e non viene versionato. Esegui il comando prima di costruire l’immagine Docker se vuoi includere il catalogo nell’immagine. Le dipendenze operative delle singole skill sono indicate nelle loro istruzioni.

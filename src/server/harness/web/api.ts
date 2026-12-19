@@ -1,4 +1,5 @@
-import { listSources, readSource, writeSource, makeDirectory } from '../mcp/workspace'
+import { discoverSkills } from '../runtime/skills'
+import { listSources, readSource, writeSource, makeDirectory } from '../../mcp/workspace'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import type { Connect } from 'vite'
@@ -7,6 +8,7 @@ import { resolve, basename } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
   createSession,
+  deleteSession,
   isSessionId,
   listSessions,
   readSession,
@@ -22,6 +24,7 @@ if (projectDirectory !== workspaceRoot && projectDirectory.startsWith(workspaceR
 
 const decisions = new Map<string, (approved: boolean) => void>()
 const activeSessions = new Set<string>()
+const deletingSessions = new Set<string>()
 const activeProcesses = new Map<string, ReturnType<typeof spawn>>()
 
 let ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
@@ -62,6 +65,23 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     return
   }
   const sessionMatch = req.url?.match(/^\/sessions\/([^/?]+)$/)
+  if (req.method === 'DELETE' && sessionMatch) {
+    const id = sessionMatch[1]
+    if (!isSessionId(id)) return reply(400, 'Seleziona una sessione valida.')
+    const sessionKey = projectDirectory + ':' + id
+    if (activeSessions.has(sessionKey) || deletingSessions.has(sessionKey))
+      return reply(409, 'Sessione occupata.')
+    deletingSessions.add(sessionKey)
+    try {
+      await deleteSession(projectDirectory, id)
+      res.writeHead(204).end()
+    } catch (error) {
+      return reply(500, 'Eliminazione della sessione non riuscita: ' + String(error))
+    } finally {
+      deletingSessions.delete(sessionKey)
+    }
+    return
+  }
   if (req.method === 'GET' && sessionMatch) {
     try {
       const session = await readSession(projectDirectory, decodeURIComponent(sessionMatch[1]))
@@ -78,7 +98,6 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         }
         if (changed) {
           session.updatedAt = now
-          await saveSession(projectDirectory, session)
         }
       }
       res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -86,6 +105,12 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     } catch {
       reply(404, 'Sessione non trovata.')
     }
+    return
+  }
+  if (req.method === 'GET' && req.url === '/skills') {
+    const skills = await discoverSkills(projectDirectory)
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(skills.map(({ name, description }) => ({ name, description }))))
     return
   }
   if (req.method === 'GET' && req.url === '/models') {
@@ -193,7 +218,8 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
       return reply(400, 'Specifica un modello Ollama e una richiesta.')
     if (!isSessionId(body.sessionId)) return reply(400, 'Seleziona una sessione valida.')
     const sessionKey = projectDirectory + ':' + body.sessionId
-    if (activeSessions.has(sessionKey)) return reply(409, 'Sessione già in esecuzione.')
+    if (activeSessions.has(sessionKey) || deletingSessions.has(sessionKey))
+      return reply(409, 'Sessione occupata.')
     activeSessions.add(sessionKey)
     let session
     try {
@@ -224,12 +250,11 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     try {
       proc = spawn(
         'node',
-        [resolve(process.cwd(), 'src/server/cli.ts'), '--model', model, '--', task],
+        [resolve(import.meta.dirname, '../runtime/run.ts'), '--model', model, '--', task],
         {
           cwd: projectDirectory,
           env: {
             ...process.env,
-            HARNESS_EVENTS: '1',
             HARNESS_PROJECT_DIR: projectDirectory,
             HARNESS_WORKSPACE_ROOT: workspaceRoot,
             OLLAMA_BASE_URL: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : ollamaUrl,
@@ -292,21 +317,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     let clientDisconnected = false
     proc.stdin.on('error', () => {})
     res.on('close', () => {
-      if (!processClosed) {
-        clientDisconnected = true
-        activeSessions.delete(sessionKey)
-        void readSession(projectDirectory, body.sessionId)
-          .then((current) => {
-            const turn = current.turns.find((entry) => entry.id === turnId)
-            if (turn?.status === 'running') {
-              turn.status = 'interrupted'
-              turn.updatedAt = new Date().toISOString()
-              current.updatedAt = turn.updatedAt
-              return saveSession(projectDirectory, current)
-            }
-          })
-          .catch(() => {})
-      }
+      if (!processClosed) clientDisconnected = true
       for (const approval of pending) {
         const decide = decisions.get(approval)
         decisions.delete(approval)
@@ -345,7 +356,6 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     proc.on('error', (e) => send({ title: e.message }))
     proc.on('close', (code) => {
       processClosed = true
-      activeSessions.delete(sessionKey)
       activeProcesses.delete(sessionKey)
       void readSession(projectDirectory, body.sessionId)
         .then((current) => {
@@ -361,6 +371,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         })
         .catch((error) => send({ title: 'Sessione · errore salvataggio · ' + String(error) }))
         .finally(() => {
+          activeSessions.delete(sessionKey)
           send({ end: true, ok: code === 0, answer })
           res.end()
         })

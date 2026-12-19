@@ -258,12 +258,12 @@ server.tool(
         .replace(/&amp;/g, '&')
         .replace(/&lt;/g, '<')
         .replace(/&gt;/g, '>')
-        .replace(/\\s+/g, ' ')
+        .replace(/\s+/g, ' ')
         .trim()
-      await writeSource(filePath, '<!-- Source: ' + canonical + ' -->\\n<title>' + title.replace(/[<>]/g, '') + '</title>\\n' + readable + '\\n')
+      await writeSource(filePath, '<!-- Source: ' + canonical + ' -->\n<title>' + title.replace(/[<>]/g, '') + '</title>\n' + readable + '\n')
       pages.push({ url: canonical, path: filePath, title, links: [...new Set(links)], status: response.status })
     }
-    const sitemapPath = outputDir.replace(/\\/+$/g, '') + '/sitemap.json'
+    const sitemapPath = outputDir.replace(/\/+$/g, '') + '/sitemap.json'
     await writeSource(sitemapPath, JSON.stringify({ origin: origin.origin, capturedAt: new Date().toISOString(), maxPages, maxDepth, pages }, null, 2))
     return reply(JSON.stringify({ savedPages: pages.length, sitemap: sitemapPath, pages }, null, 2))
   },

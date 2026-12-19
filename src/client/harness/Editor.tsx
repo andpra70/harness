@@ -1,4 +1,4 @@
-import { isExcludedName } from '../../server/harness/mcp/source-name'
+import { isExcludedName } from '../../server/mcp/source-name'
 import React, { useEffect, useState } from 'react'
 import MonacoEditor from '@monaco-editor/react'
 

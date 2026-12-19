@@ -9,7 +9,7 @@ test('creazione annidata, tentativi ripetuti e confini del workspace', async () 
   const previous = process.cwd()
   try {
     process.chdir(work)
-    const { makeDirectory, writeSource, readSource, listSources } = await import('../harness/mcp/workspace.ts')
+    const { makeDirectory, writeSource, readSource, listSources } = await import('../mcp/workspace.ts')
     const path = './pippo/descrizione.md'
     await writeSource(path, 'prima', true)
     assert.equal(await readFile(path, 'utf8'), 'prima')

@@ -57,6 +57,7 @@ function fileChange(detail = '') {
     return undefined
   }
 }
+type SkillSummary = { name: string; description: string }
 type SessionSummary = { id: string; title: string; updatedAt: string }
 type SessionData = {
   id: string
@@ -73,6 +74,7 @@ function readUiState() {
 export default function Harness() {
   const [savedUi] = useState(readUiState)
   const [models, setModels] = useState<string[]>([])
+  const [skills, setSkills] = useState<SkillSummary[]>([])
   const [model, setModel] = useState(typeof savedUi.model === 'string' ? savedUi.model : '')
   const [task, setTask] = useState(typeof savedUi.task === 'string' ? savedUi.task : '')
   const taskInput = useRef<HTMLTextAreaElement>(null)
@@ -83,6 +85,7 @@ export default function Harness() {
   const [compactionQueued, setCompactionQueued] = useState(false)
   const [status, setStatus] = useState('Pronto')
   const [busy, setBusy] = useState(false)
+  const [deletingSession, setDeletingSession] = useState(false)
   const [pending, setPending] = useState<Entry>()
   const [approvals, setApprovals] = useState<Entry[]>([])
   const [sending, setSending] = useState(false)
@@ -122,6 +125,13 @@ export default function Harness() {
       })
       .catch(() => setStatus('Ollama non disponibile'))
   }, [])
+  useEffect(() => {
+    fetch(import.meta.env.BASE_URL + 'api/harness/skills')
+      .then(async (response) => {
+        if (response.ok) setSkills(await response.json())
+      })
+      .catch(() => {})
+  }, [])
   async function loadSession(id: string) {
     const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions/' + id)
     if (!response.ok) throw Error(await response.text())
@@ -153,6 +163,29 @@ export default function Harness() {
     const session = await response.json()
     setSessions((current) => [session, ...current])
     await loadSession(session.id)
+  }
+  async function removeSession() {
+    const session = sessions.find(({ id }) => id === sessionId)
+    if (!session || busy || deletingSession) return
+    if (!window.confirm(`Eliminare definitivamente la sessione “${session.title}” e il suo log?`)) return
+    setDeletingSession(true)
+    try {
+      const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions/' + session.id, {
+        method: 'DELETE',
+      })
+      if (!response.ok) throw Error(await response.text())
+      setSessions((current) => current.filter(({ id }) => id !== session.id))
+      setSessionId('')
+      setLogs([])
+      setAnswer('')
+      const remaining = await refreshSessions()
+      if (remaining.length) await loadSession(remaining[0].id)
+      setStatus('Sessione eliminata')
+    } catch (error) {
+      setStatus('Errore nelle sessioni: ' + String(error))
+    } finally {
+      setDeletingSession(false)
+    }
   }
   useEffect(() => {
     let active = true
@@ -248,6 +281,7 @@ export default function Harness() {
       setStatus('Installa almeno un modello in Ollama')
       return
     }
+    if (deletingSession) return
     if (!sessionId) {
       setStatus('Crea o seleziona una sessione')
       return
@@ -391,7 +425,8 @@ export default function Harness() {
             <span>Sessione</span>
             <select
               value={sessionId}
-              disabled={busy}
+              aria-label="Sessione"
+              disabled={busy || deletingSession}
               onChange={(event) => void loadSession(event.target.value)}
             >
               {sessions.map((session) => (
@@ -403,11 +438,23 @@ export default function Harness() {
           </label>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || deletingSession}
             onClick={() => void createSession()}
             title="Nuova sessione"
           >
             +
+          </button>
+          <button
+            type="button"
+            disabled={busy || deletingSession || !sessionId}
+            onClick={() => void removeSession()}
+            aria-label="Elimina sessione"
+            title="Elimina sessione"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7" />
+            </svg>
           </button>
           <button
             aria-pressed={rightTab === 'terminal'}
@@ -543,6 +590,26 @@ export default function Harness() {
                   {models.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               </label>
+              {skills.length > 0 && (
+                <label className="chat-selectors">
+                  <select
+                    aria-label="Skill"
+                    disabled={busy}
+                    value={task.match(/^\s*\/skill:([^\s]+)/)?.[1] ?? ''}
+                    onChange={(event) => {
+                      const name = event.target.value
+                      const request = task.replace(/^\s*\/skill:[^\s]+\s*/, '')
+                      setTask(name ? `/skill:${name} ${request}` : request)
+                      taskInput.current?.focus()
+                    }}
+                  >
+                    <option value="">Skill</option>
+                    {skills.map(({ name, description }) => (
+                      <option key={name} value={name} title={description}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <small className="chat-context" title="Stima token del contesto rispetto al limite Harness">
                 ~{contextTokens.toLocaleString('it-IT')} / {contextWindowTokens.toLocaleString('it-IT')} tok
               </small>
@@ -581,7 +648,7 @@ export default function Harness() {
                 <button
                   className="chat-send"
                   type="submit"
-                  disabled={!task.trim() || !model || !sessionId}
+                  disabled={!task.trim() || !model || !sessionId || deletingSession}
                   aria-label="Invia messaggio"
                   title="Invia"
                 >
