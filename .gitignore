@@ -5,3 +5,4 @@ playwright-report/
 *.log
 workspace/**/.atlante/sessions/
 pippo/
+.env
