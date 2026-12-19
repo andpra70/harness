@@ -103,7 +103,7 @@ async function loadSkill(skill: Skill) {
   const source = await readFile(skill.path, 'utf8')
   const header = frontmatter(source)
   const instructions = header?.index === 0 ? source.slice(header[0].length).trim() : source.trim()
-  return JSON.stringify({ name: skill.name, directory: dirname(skill.path), instructions })
+  return JSON.stringify({ name: skill.name, skillResourceDirectory: dirname(skill.path), instructions })
 }
 
 export async function prepareSkills(skills: Skill[], task: string) {

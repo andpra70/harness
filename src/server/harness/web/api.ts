@@ -28,10 +28,12 @@ const deletingSessions = new Set<string>()
 const activeProcesses = new Map<string, ReturnType<typeof spawn>>()
 
 let ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
+let ollamaThinking = true
 const settingsPath = resolve(workspaceRoot, '.atlante', 'settings.json')
 try {
   const saved = JSON.parse(await readFile(settingsPath, 'utf8'))
   if (typeof saved.ollamaUrl === 'string') ollamaUrl = saved.ollamaUrl
+  if (typeof saved.ollamaThinking === 'boolean') ollamaThinking = saved.ollamaThinking
 } catch {}
 
 export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
@@ -125,7 +127,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
   }
   if (req.url === '/settings' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ ollamaUrl }))
+    res.end(JSON.stringify({ ollamaUrl, ollamaThinking }))
     return
   }
   if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json')
@@ -158,6 +160,8 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     }
     if (req.url === '/settings') {
       if (typeof body.ollamaUrl !== 'string') return reply(400, 'Indirizzo Ollama richiesto.')
+      if (body.ollamaThinking !== undefined && typeof body.ollamaThinking !== 'boolean')
+        return reply(400, 'Il thinking di Ollama richiede un valore booleano.')
       let parsed: URL
       try {
         parsed = new URL(body.ollamaUrl)
@@ -176,10 +180,12 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
           400,
           'Inserisci solo schema, host e porta, per esempio http://127.0.0.1:11434.',
         )
-      ollamaUrl = parsed.origin
+      const settings = { ollamaUrl: parsed.origin, ollamaThinking: body.ollamaThinking ?? ollamaThinking }
       await mkdir(resolve(workspaceRoot, '.atlante'), { recursive: true })
-      await writeFile(settingsPath, JSON.stringify({ ollamaUrl }, null, 2), { mode: 0o600 })
-      return reply(200, JSON.stringify({ ollamaUrl }))
+      await writeFile(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 })
+      ollamaUrl = settings.ollamaUrl
+      ollamaThinking = settings.ollamaThinking
+      return reply(200, JSON.stringify(settings))
     }
     if (req.url?.split('?')[0] === '/decision') {
       const decide = decisions.get(body.approval)
@@ -258,6 +264,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
             HARNESS_PROJECT_DIR: projectDirectory,
             HARNESS_WORKSPACE_ROOT: workspaceRoot,
             OLLAMA_BASE_URL: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : ollamaUrl,
+            HARNESS_OLLAMA_THINKING: ollamaThinking ? '1' : '0',
             PLAYWRIGHT_VISIBLE: process.env.HARNESS_DOCKER === '1' ? '0' : '1',
             HARNESS_EVENT_LOG: sessionFile(projectDirectory, body.sessionId).replace(/\.json$/, '.jsonl'),
           },
@@ -329,9 +336,19 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         } catch {}
       }
     })
+    let thinking = ''
     createInterface({ input: proc.stderr }).on('line', (line) => {
       try {
         const entry = JSON.parse(line)
+        if (typeof entry.thinkingDelta === 'string') {
+          thinking += entry.thinkingDelta
+          send({ thinkingDelta: entry.thinkingDelta })
+          return
+        }
+        if (entry.resetAnswer === true) {
+          send({ resetAnswer: true })
+          delete entry.resetAnswer
+        }
         if (typeof entry.delta === 'string') {
           send({ delta: entry.delta })
           return
@@ -363,6 +380,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
           if (turn) {
             turn.status = clientDisconnected ? 'interrupted' : code === 0 ? 'complete' : 'error'
             turn.assistant = code === 0 ? answer.trim() : ''
+            if (thinking) turn.thinking = thinking
             turn.operations = operations
             turn.updatedAt = new Date().toISOString()
             current.updatedAt = turn.updatedAt

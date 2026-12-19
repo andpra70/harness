@@ -6,6 +6,7 @@ import FileTree from './FileTree'
 
 type Entry = {
   approval?: string
+  manualBrowser?: boolean
   risk?: string
   time?: string
   title: string
@@ -14,6 +15,8 @@ type Entry = {
   ok?: boolean
   answer?: string
   delta?: string
+  thinkingDelta?: string
+  resetAnswer?: boolean
   operationId?: string
   done?: boolean
   failed?: boolean
@@ -61,7 +64,7 @@ type SkillSummary = { name: string; description: string }
 type SessionSummary = { id: string; title: string; updatedAt: string }
 type SessionData = {
   id: string
-  turns: Array<{ user: string; assistant: string; operations?: Entry[] }>
+  turns: Array<{ user: string; assistant: string; thinking?: string; operations?: Entry[] }>
 }
 const UI_STATE_KEY = 'atlante.ui-state.v1'
 function readUiState() {
@@ -80,6 +83,7 @@ export default function Harness() {
   const taskInput = useRef<HTMLTextAreaElement>(null)
   const [logs, setLogs] = useState<Entry[]>([])
   const [answer, setAnswer] = useState('')
+  const [thinking, setThinking] = useState('')
   const [contextTokens, setContextTokens] = useState(0)
   const [contextWindowTokens, setContextWindowTokens] = useState(30000)
   const [compactionQueued, setCompactionQueued] = useState(false)
@@ -94,6 +98,7 @@ export default function Harness() {
     ['log', 'terminal', 'settings'].includes(String(savedUi.rightTab)) ? savedUi.rightTab as 'log' | 'terminal' | 'settings' : 'log',
   )
   const [ollamaUrl, setOllamaUrl] = useState('http://127.0.0.1:11434')
+  const [ollamaThinking, setOllamaThinking] = useState(true)
   const [settingsStatus, setSettingsStatus] = useState('')
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [sessionId, setSessionId] = useState(typeof savedUi.sessionId === 'string' ? savedUi.sessionId : '')
@@ -121,6 +126,7 @@ export default function Harness() {
       .then((r) => r.json())
       .then((data) => {
         setOllamaUrl(data.ollamaUrl)
+        setOllamaThinking(data.ollamaThinking !== false)
         return loadModels(data.ollamaUrl)
       })
       .catch(() => setStatus('Ollama non disponibile'))
@@ -140,11 +146,13 @@ export default function Harness() {
     setLogs(
       session.turns.flatMap((turn) => [
         { title: 'Richiesta · ' + turn.user },
+        ...(turn.thinking ? [{ title: 'Thinking di Ollama', detail: turn.thinking }] : []),
         ...(turn.operations || []),
         ...(turn.assistant ? [{ title: 'Risposta AI', detail: turn.assistant }] : []),
       ]),
     )
     setAnswer('')
+    setThinking('')
   }
   async function refreshSessions() {
     const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions')
@@ -178,6 +186,7 @@ export default function Harness() {
       setSessionId('')
       setLogs([])
       setAnswer('')
+      setThinking('')
       const remaining = await refreshSessions()
       if (remaining.length) await loadSession(remaining[0].id)
       setStatus('Sessione eliminata')
@@ -214,7 +223,7 @@ export default function Harness() {
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
     if (rightTab === 'log') logBottom.current?.scrollIntoView({ block: 'end' })
-  }, [logs, approvals, rightTab])
+  }, [logs, approvals, thinking, rightTab])
   function flushAnswerDelta() {
     if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
     answerFrame.current = null
@@ -247,15 +256,20 @@ export default function Harness() {
       const saved = await fetch(import.meta.env.BASE_URL + 'api/harness/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ollamaUrl }),
+        body: JSON.stringify({ ollamaUrl, ollamaThinking }),
       })
       if (!saved.ok) throw Error(await saved.text())
       const data = await saved.json()
       setOllamaUrl(data.ollamaUrl)
-      await loadModels(data.ollamaUrl)
-      setSettingsStatus('Connessione riuscita')
+      setOllamaThinking(data.ollamaThinking !== false)
+      try {
+        await loadModels(data.ollamaUrl)
+        setSettingsStatus('Impostazioni salvate · Connessione riuscita')
+      } catch {
+        setSettingsStatus('Impostazioni salvate · Ollama non disponibile')
+      }
     } catch (error) {
-      setSettingsStatus('Connessione non riuscita: ' + String(error))
+      setSettingsStatus('Salvataggio non riuscito: ' + String(error))
     }
   }
   async function compactContext() {
@@ -291,6 +305,7 @@ export default function Harness() {
     setBusy(true)
     setStatus('In esecuzione')
     setAnswer('')
+    setThinking('')
     pendingAnswerDelta.current = ''
     if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
     answerFrame.current = null
@@ -345,6 +360,17 @@ export default function Harness() {
             setPending(entry)
             setApprovals((current) => [...current, entry])
             setRightTab('log')
+          }
+          if (typeof entry.thinkingDelta === 'string') {
+            setThinking((current) => current + entry.thinkingDelta)
+            continue
+          }
+          if (entry.resetAnswer) {
+            pendingAnswerDelta.current = ''
+            if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+            answerFrame.current = null
+            setAnswer('')
+            continue
           }
           if (entry.end) {
             finished = true
@@ -504,7 +530,7 @@ export default function Harness() {
               <article className="activity-panel" hidden={rightTab !== 'log'}>
                 <div className="loghead">
                   <h2>OPERAZIONI</h2>
-                  <output>{pending ? 'Autorizzazione richiesta' : status}</output>
+                  <output>{pending?.manualBrowser ? 'In attesa nel browser' : pending ? 'Autorizzazione richiesta' : status}</output>
                 </div>
                 {logs.length === 0 ? (
                   <p>Nessuna operazione nella sessione.</p>
@@ -543,26 +569,26 @@ export default function Harness() {
                         </div>
                         {entry.detail && !change && <pre className="operation-detail">{readableDetail(entry.detail)}</pre>}
                         {entry.approval && entry.approval === pending?.approval && (
-                            <div className="permission-actions" aria-label="Autorizza operazione">
+                            <div className="permission-actions" aria-label={entry.manualBrowser ? 'Intervento nel browser' : 'Autorizza operazione'}>
                               <button
                                 className="approve-action"
                                 type="button"
                                 disabled={sending}
                                 onClick={() => decide(entry.approval!, true)}
-                                aria-label="Consenti operazione"
-                                title="Consenti"
+                                aria-label={entry.manualBrowser ? 'Continua dopo lo sblocco' : 'Consenti operazione'}
+                                title={entry.manualBrowser ? 'Continua' : 'Consenti'}
                               >
-                                Approva
+                                {entry.manualBrowser ? 'Continua' : 'Approva'}
                               </button>
                               <button
                                 className="deny-action"
                                 type="button"
                                 disabled={sending}
                                 onClick={() => decide(entry.approval!, false)}
-                                aria-label="Nega operazione"
-                                title="Nega"
+                                aria-label={entry.manualBrowser ? 'Annulla intervento nel browser' : 'Nega operazione'}
+                                title={entry.manualBrowser ? 'Annulla' : 'Nega'}
                               >
-                                Nega
+                                {entry.manualBrowser ? 'Annulla' : 'Nega'}
                               </button>
                             </div>
                           )}
@@ -570,6 +596,12 @@ export default function Harness() {
                       )
                     })}
                   </ol>
+                )}
+                {thinking && (
+                  <details className="result" open>
+                    <summary>Thinking di Ollama</summary>
+                    <pre>{thinking}</pre>
+                  </details>
                 )}
                 {answer && (
                   <div className="result">
@@ -680,6 +712,14 @@ export default function Harness() {
             placeholder="http://127.0.0.1:11434"
           />
           <small>Locale: http://127.0.0.1:11434 · Docker: http://127.0.0.1:11434</small>
+          <label className="settings-checkbox">
+            <input
+              type="checkbox"
+              checked={ollamaThinking}
+              onChange={(event) => setOllamaThinking(event.target.checked)}
+            />
+            Thinking
+          </label>
           <button type="submit">Salva e verifica</button>
           <output>{settingsStatus}</output>
           <h2>Modelli disponibili</h2>

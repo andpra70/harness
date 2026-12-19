@@ -24,7 +24,7 @@ type McpServerConfig = {
 }
 type RunningServer = { client: Client; config: McpServerConfig }
 
-export async function createMcpAdapter(cwd: string) {
+export async function createMcpAdapter(cwd: string, signal?: AbortSignal) {
   const defaultConfigPath = resolve(import.meta.dirname, '../../../../mcp.json')
   let config: { mcpServers?: Record<string, McpServerConfig> } = {}
   try {
@@ -117,6 +117,35 @@ export async function createMcpAdapter(cwd: string) {
     if (cached?.length) return cached
     return discover(name)
   }
+  async function waitForDecision(entry: { title: string; detail: string; manualBrowser?: boolean }) {
+    const approval = randomUUID()
+    const previous = approvalChain
+    let finish!: () => void
+    approvalChain = new Promise<void>((resolveNext) => {
+      finish = resolveNext
+    })
+    await previous
+    try {
+      signal?.throwIfAborted()
+      return await new Promise<boolean>((resolveAnswer) => {
+        const input = createInterface({ input: process.stdin })
+        const abort = () => input.close()
+        input.once('close', () => {
+          signal?.removeEventListener('abort', abort)
+          resolveAnswer(false)
+        })
+        input.once('line', (line) => {
+          resolveAnswer(line === 'allow ' + approval)
+          input.close()
+        })
+        signal?.addEventListener('abort', abort, { once: true })
+        console.error(JSON.stringify({ ...entry, approval }))
+      })
+    } finally {
+      finish()
+    }
+  }
+
   async function invoke(serverName: string, toolName: string, args: Record<string, unknown>) {
     const setting = servers[serverName]
     if (!setting) throw Error('Server MCP non configurato: ' + serverName)
@@ -127,32 +156,11 @@ export async function createMcpAdapter(cwd: string) {
     if (!target) throw Error('Tool MCP inesistente: ' + serverName + '.' + toolName)
     const destructive = isDestructiveTool(target)
     if (setting.approveTools === true || (setting.approveTools === 'destructive' && destructive)) {
-      const approval = randomUUID()
-      const previous = approvalChain
-      let finish!: () => void
-      approvalChain = new Promise<void>((resolveNext) => {
-        finish = resolveNext
+      const approved = await waitForDecision({
+        title: 'MCP · autorizzazione richiesta',
+        detail: serverName + '.' + toolName + '\n' + JSON.stringify(args, null, 2),
       })
-      await previous
-      try {
-        const answer = await new Promise<string>((resolveAnswer) => {
-          const input = createInterface({ input: process.stdin })
-          input.once('line', (line) => {
-            input.close()
-            resolveAnswer(line)
-          })
-          console.error(
-            JSON.stringify({
-              title: 'MCP · autorizzazione richiesta',
-              detail: serverName + '.' + toolName + '\n' + JSON.stringify(args, null, 2),
-              approval,
-            }),
-          )
-        })
-        if (answer !== 'allow ' + approval) throw Error('Operazione MCP negata')
-      } finally {
-        finish()
-      }
+      if (!approved) throw Error('Operazione MCP negata')
     }
     try {
       const result = await server.client.callTool({ name: toolName, arguments: args })
@@ -196,6 +204,27 @@ export async function createMcpAdapter(cwd: string) {
         execute: (args: Record<string, unknown>) => invoke(serverName, item.name, args),
       }))
   })
+  if (
+    servers.playwright?.keepAlive &&
+    process.env.HARNESS_DOCKER !== '1' &&
+    (servers.playwright.env?.PLAYWRIGHT_VISIBLE ?? process.env.PLAYWRIGHT_VISIBLE) === '1'
+  ) {
+    directTools.push({
+      name: 'playwright_wait_for_user',
+      description: 'Mantiene aperto Chromium mentre l’utente risolve manualmente una verifica nella pagina. Dopo Continua, legge la stessa pagina.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => {
+        if (!active.has('playwright')) throw Error('Apri prima la pagina con Playwright.')
+        const continued = await waitForDecision({
+          title: 'Playwright · intervento manuale',
+          detail: 'Completa la verifica nella finestra di Chromium. Poi fai clic su Continua per riprendere dalla stessa pagina.',
+          manualBrowser: true,
+        })
+        if (!continued) throw Error('Intervento manuale annullato.')
+        return invoke('playwright', 'browser_snapshot', {})
+      },
+    })
+  }
   const tool: AgentTool | undefined = Object.keys(servers).length
     ? {
         name: 'mcp_execute',

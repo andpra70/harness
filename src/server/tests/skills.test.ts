@@ -55,7 +55,7 @@ test('scoperta, precedenza e caricamento su richiesta delle skill', async (conte
   assert.ok(prepared.tool)
   const loaded = JSON.parse(await prepared.tool.execute({ name: 'report' }))
   assert.equal(loaded.instructions, 'ISTRUZIONI DEL PROGETTO')
-  assert.equal(loaded.directory, join(project, '.agents/skills/report'))
+  assert.equal(loaded.skillResourceDirectory, join(project, '.agents/skills/report'))
   await assert.rejects(prepared.tool.execute({ name: 'publish' }), /non disponibile/)
 
   const explicit = await prepareSkills(skills, '/skill:publish Pubblica la versione 1.2.3')

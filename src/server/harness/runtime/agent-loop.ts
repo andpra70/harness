@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { appendFile, mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
+type AgentToolCall = { id: string; name: string; arguments: Record<string, unknown> }
+
 export type AgentMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: string
-  toolCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>
+  thinking?: string
+  toolCalls?: AgentToolCall[]
   toolCallId?: string
   toolName?: string
 }
@@ -28,6 +31,7 @@ export type AgentLoopOptions = {
   emit?: (event: AgentEvent) => void
   signal?: AbortSignal
   logFile?: string
+  checkCompletion?: (successfulCalls: readonly AgentToolCall[]) => string | undefined
   maxContextChars?: number
   summarize?: (messages: AgentMessage[], signal: AbortSignal) => Promise<string>
   model?: string
@@ -80,6 +84,8 @@ export async function runAgentLoop(options: AgentLoopOptions) {
   if (options.model) emit({ type: 'model_switch', model: options.model })
   for (const message of messages) persistMessage(message)
   let emptyResponses = 0
+  let completionRetried = false
+  const successfulCalls: AgentToolCall[] = []
   try {
     while (!controller.signal.aborted) {
       const maxChars = options.maxContextChars ?? 120_000
@@ -130,6 +136,19 @@ export async function runAgentLoop(options: AgentLoopOptions) {
           throw Error('Il modello ha restituito una risposta vuota senza chiamare strumenti.')
         }
         emptyResponses = 0
+        const missing = options.checkCompletion?.(successfulCalls)
+        if (missing) {
+          if (completionRetried) throw Error(missing + ' Il modello non ha completato le chiamate richieste.')
+          completionRetried = true
+          const retry: AgentMessage = {
+            role: 'user',
+            content: missing + ' Usa ora chiamate reali agli strumenti disponibili. Attendi il risultato di ogni operazione prima di passare a quella che ne dipende.',
+          }
+          emit({ type: 'completion_retry' })
+          messages.push(retry)
+          persistMessage(retry)
+          continue
+        }
         if (compactRequested) continue
         if (followUpQueue.length) {
           for (const message of followUpQueue.drain()) {
@@ -164,6 +183,7 @@ export async function runAgentLoop(options: AgentLoopOptions) {
         }),
       )
       for (const result of results) {
+        if (!result.error) successfulCalls.push(result.call)
         const output = result.error ? 'Errore: ' + result.error : result.output || ''
         emit({
           type: 'tool_result',

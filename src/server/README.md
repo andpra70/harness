@@ -60,3 +60,11 @@ Il runtime cerca le skill del progetto in `.pi/skills/` e `.agents/skills/` dall
 Il modello riceve nome, descrizione e percorso e usa `read_skill` per leggere la skill pertinente. Usa il selettore **Skill** nella chat o scrivi `/skill:developer Prepara il rilascio 1.2.3` per caricarla esplicitamente. Il flag `disable-model-invocation: true` riserva la skill all’invocazione esplicita. Le skill possono descrivere l’uso di strumenti MCP configurati nel progetto.
 
 Dalla radice del repository, `bun run skills:install` scarica la revisione fissata di [Anthropic Skills](https://github.com/anthropics/skills) in `.atlante/anthropic-skills/`, mantenendo licenze e risorse originali. Ricarica la console per aggiornare il selettore. Il catalogo è locale e non viene versionato. Esegui il comando prima di costruire l’immagine Docker se vuoi includere il catalogo nell’immagine. Le dipendenze operative delle singole skill sono indicate nelle loro istruzioni.
+
+## Thinking e strumenti Ollama
+
+In **Settings**, il flag **Thinking** è attivo per impostazione predefinita. **Salva e verifica** applica la scelta ai turni successivi. La console mostra il thinking quando è attivo e il modello restituisce `message.thinking` e lo conserva nella cronologia del turno. Per creare ed eseguire file serve un modello Ollama che produca chiamate a strumenti. Per una richiesta di salvataggio o esecuzione riconosciuta, se manca una chiamata riuscita il runtime sollecita il modello una volta. Se mancano ancora le operazioni richieste, il turno riporta un errore.
+
+La configurazione predefinita espone anche `mcp_playwright_browser_navigate` e `mcp_playwright_browser_snapshot`. Il browser viene avviato alla prima chiamata. Per navigare dalla chat usa ad esempio `/skill:playwright Apri https://example.com e leggi il titolo`. In locale installa Chromium con `bunx playwright install chromium`.
+
+Se Playwright incontra un CAPTCHA in modalità visibile, l’agente può mettere in pausa il turno con `playwright_wait_for_user`. Completa la verifica nella finestra Chromium e fai clic su **Continua** nella console. Questa pausa non usa un timeout e riprende dalla stessa pagina. Il browser viene chiuso quando si conclude o si interrompe il turno. In Docker Chromium resta headless.

@@ -26,6 +26,7 @@ async function json(url: string) {
 }
 async function main() {
   const base = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '')
+  const thinkingEnabled = process.env.HARNESS_OLLAMA_THINKING !== '0'
   const task = positionals.join(' ').trim()
   const model = values.model
   const eventLog = process.env.HARNESS_EVENT_LOG
@@ -40,9 +41,19 @@ async function main() {
   const cwd = resolve(process.env.HARNESS_PROJECT_DIR || process.cwd())
   const instructions = await loadAgentInstructions(cwd)
   const skills = await prepareSkills(await discoverSkills(cwd), task)
-  const mcp = await createMcpAdapter(cwd)
-  const basePrompt =
-    'Sei un agente di coding. Risolvi la richiesta usando solo gli strumenti necessari. Per elencare file chiama direttamente il tool MCP workspace files_list (esposto tra i tool disponibili); usa read per leggerli. Se il tool MCP non è disponibile, usa bash con ls o find. Modifica solo quanto richiesto e verifica il risultato. Gli strumenti read, write, edit e bash operano nella directory del progetto; usa percorsi relativi. Rispondi in modo conciso con risultati e verifiche.'
+  const controller = new AbortController()
+  process.once('SIGINT', () => controller.abort('SIGINT'))
+  process.once('SIGTERM', () => controller.abort('SIGTERM'))
+  const mcp = await createMcpAdapter(cwd, controller.signal)
+  const basePrompt = [
+    `Sei un agente di coding. La directory di lavoro del progetto è ${cwd}.`,
+    'Le directory delle skill contengono istruzioni e risorse. Crea e modifica i file nel progetto usando percorsi relativi.',
+    'Per creare directory usa bash o uno strumento MCP per directory. Per salvare file usa write, edit o uno strumento MCP di scrittura.',
+    'Quando la richiesta richiede azioni, invoca gli strumenti disponibili tramite chiamate strutturate. Scrivere JSON o comandi nella risposta non li esegue. Non inventare nomi di strumenti.',
+    'Per elencare file usa files_list se disponibile, altrimenti bash. Usa read per leggerli.',
+    'Per una richiesta di creare un programma salva prima i file. Dopo la scrittura usa bash per un controllo sintattico, una build o i test appropriati. Avvia il programma nel workspace quando richiesto o quando è una verifica locale priva di effetti esterni.',
+    'Modifica solo quanto richiesto. Verifica gli esiti prima di dichiarare il lavoro completato.',
+  ].join(' ')
   const messages: AgentMessage[] = [
     { role: 'system', content: basePrompt },
     ...(instructions || mcp.summaries
@@ -60,14 +71,11 @@ async function main() {
           role: 'system' as const,
           content: 'Carica con read_skill le skill pertinenti prima di seguirne le istruzioni. ' +
             'Il catalogo contiene solo metadati. I percorsi delle risorse di una skill sono relativi alla sua directory.\n' +
-            JSON.stringify(skills.catalog),
+            skills.catalog.map(({ name, description }) => name + ' · ' + description.slice(0, 160)).join('\n'),
         }]
       : []),
     { role: 'user', content: skills.task },
   ]
-  const controller = new AbortController()
-  process.once('SIGINT', () => controller.abort('SIGINT'))
-  process.once('SIGTERM', () => controller.abort('SIGTERM'))
   const tools = [
     ...nativeTools(cwd),
     ...mcp.directTools,
@@ -79,6 +87,16 @@ async function main() {
     const rows = (await readFile(eventLog, 'utf8')).trim().split('\n')
     rootParentId = JSON.parse(rows.at(-1) || 'null')?.id || null
   } catch {}
+  const request = task.replace(/^\/skill:[^\s]+\s*/, '')
+  const writesFiles =
+    /\b(salva|salvalo|salvali|save|scrivi|write|crea|create|genera|generate|fai|aggiungi|modifica|implementa)\b[\s\S]*\b(file|folder|directory|cartell[ae]|programma|program|script)\b/i.test(request)
+  const needsFile = /\b(programma|program|script|file)\b/i.test(request)
+  const runsProgram =
+    writesFiles &&
+    /\b(programma|program|script|esegui(?:lo|la)?|compila(?:lo|la)?|run|compile|lancia(?:lo|la)?)\b/i.test(request) &&
+    !/\b(?:senza (?:eseguire|compilare)|without (?:running|compiling)|non (?:eseguire|compilare))\b/i.test(request)
+  const exampleOnly =
+    /\b(?:mostrami|fammi vedere|show me|esempio di|example of|come posso|how (?:can|do) i|senza salvare|without saving|non salvare)\b/i.test(request)
   let updated: AgentMessage[]
   try {
     ;({ messages: updated } = await runAgentLoop({
@@ -95,26 +113,59 @@ async function main() {
           requestCompact()
         }
       },
+      checkCompletion: (successfulCalls) => {
+        if (
+          /^\/skill:playwright(?:\s|$)/.test(task) &&
+          /\b(naviga|apri|visita|vai|navigate|open|visit)\b/i.test(request) &&
+          !successfulCalls.some(({ name, arguments: args }) =>
+            name === 'mcp_playwright_browser_navigate' ||
+            name === 'playwright_wait_for_user' ||
+            (name === 'mcp_execute' && /\bbrowser_navigate\b/.test(String(args.script))),
+          )
+        )
+          return 'La navigazione Playwright non è riuscita. Chiama mcp_playwright_browser_navigate con un URL HTTP o HTTPS pertinente e usa il risultato reale.'
+        if (exampleOnly || !writesFiles) return
+        const writeIndex = successfulCalls.findLastIndex(({ name, arguments: args }) =>
+          name === 'write' || name === 'edit' ||
+          (needsFile ? /_file_write$/ : /_file_(?:write|mkdir)$/).test(name) ||
+          (name === 'mcp_execute' &&
+            (needsFile ? /\bfile_write\b/ : /\bfile_(?:write|mkdir)\b/).test(String(args.script))) ||
+          (name === 'bash' &&
+            (/(?:\btee\b|\btouch\b|(?:^|\s)>{1,2}\s*[^&])/.test(String(args.command)) ||
+              (!needsFile && /\bmkdir\b/.test(String(args.command))))),
+        )
+        if (writeIndex < 0)
+          return 'La richiesta prevede modifiche al progetto e non risulta una chiamata di scrittura riuscita. Crea e salva i file nel workspace.'
+        if (runsProgram && !successfulCalls.slice(writeIndex).some(({ name, arguments: args }) =>
+          name === 'bash' && /(?:^|[;&|\n])\s*(?:(?:bun|node|npm|npx|deno|bash|sh|python3?|make|cargo|go|java|ruby)\b|\.\/)/.test(String(args.command)),
+        ))
+          return 'Verifica il programma salvato. Esegui con bash il controllo sintattico o la build appropriata, quindi avvia il programma dal workspace.'
+      },
       complete: async (context, availableTools, signal, onDelta) => {
-        let deltaBuffer = ''
-        let deltaTimer: ReturnType<typeof setTimeout> | undefined
-        const flushDelta = () => {
-          if (!deltaBuffer) return
-          const delta = deltaBuffer
-          deltaBuffer = ''
-          onDelta(delta)
+        let answerBuffer = ''
+        let thinkingBuffer = ''
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const flush = () => {
+          timer = undefined
+          if (thinkingBuffer) console.error(JSON.stringify({ thinkingDelta: thinkingBuffer }))
+          if (answerBuffer) onDelta(answerBuffer)
+          answerBuffer = ''
+          thinkingBuffer = ''
+        }
+        const scheduleFlush = () => {
+          timer ??= setTimeout(flush, 40)
         }
         try {
-          return await ollamaComplete(base, model, context, availableTools, signal, (delta) => {
-            deltaBuffer += delta
-            if (!deltaTimer) deltaTimer = setTimeout(() => {
-              deltaTimer = undefined
-              flushDelta()
-            }, 40)
-          })
+          return await ollamaComplete(
+            base, model, context, availableTools, signal,
+            (delta) => { answerBuffer += delta; scheduleFlush() },
+            thinkingEnabled
+              ? (delta) => { thinkingBuffer += delta; scheduleFlush() }
+              : undefined,
+          )
         } finally {
-          if (deltaTimer) clearTimeout(deltaTimer)
-          flushDelta()
+          if (timer) clearTimeout(timer)
+          flush()
         }
       },
       summarize: async (older, signal) => {
@@ -135,6 +186,10 @@ async function main() {
         return summary.content
       },
       emit: (event: AgentEvent) => {
+        if (event.type === 'completion_retry') {
+          console.error(JSON.stringify({ resetAnswer: true, title: 'Operazioni richieste · nuovo tentativo' }))
+          return
+        }
         if (event.type === 'stream_delta') {
           console.error(JSON.stringify({ delta: String(event.text || '') }))
           return
@@ -159,6 +214,7 @@ async function main() {
             edit: 'Modifica',
             bash: 'Esegue comando',
             read_skill: 'Carica skill',
+            playwright_wait_for_user: 'Attende intervento nel browser',
             mcp_execute: 'Usa strumenti MCP',
           }
           const title =

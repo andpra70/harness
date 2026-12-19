@@ -911,6 +911,16 @@
   background: #252526;
   color: #eee;
 }
+.fullscreen-settings .settings-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+}
+.fullscreen-settings .settings-checkbox input {
+  width: auto;
+  margin: 0;
+}
 .fullscreen-settings button {
   justify-self: start;
   padding: 9px 14px;

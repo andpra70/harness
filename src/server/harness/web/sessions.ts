@@ -6,6 +6,7 @@ export type SessionTurn = {
   id: string
   user: string
   assistant: string
+  thinking?: string
   status: 'running' | 'complete' | 'error' | 'interrupted'
   createdAt: string
   updatedAt: string

@@ -2,7 +2,9 @@
   "mcpServers": {
     "workspace": {
       "command": "node",
-      "args": ["${HARNESS_REPO_ROOT}/src/server/mcp/server.ts"],
+      "args": [
+        "${HARNESS_REPO_ROOT}/src/server/mcp/server.ts"
+      ],
       "summary": "Workspace del progetto selezionato: files_list elenca file e directory, files_read legge un file; file_write e file_mkdir modificano il workspace. Usa mcp.tools('workspace') per gli schemi completi.",
       "keepAlive": true,
       "directTools": ["files_list", "files_read"],
@@ -27,6 +29,44 @@
         }
       },
       "approveTools": "destructive"
+    },
+    "playwright": {
+      "command": "node",
+      "args": [
+        "${HARNESS_REPO_ROOT}/src/server/mcp/playwright.ts"
+      ],
+      "summary": "Naviga nel browser e legge il testo della pagina. Usa browser_navigate prima di browser_snapshot.",
+      "keepAlive": true,
+      "directTools": [
+        "browser_navigate",
+        "browser_snapshot"
+      ],
+      "directToolSchemas": {
+        "browser_navigate": {
+          "description": "Apri un URL HTTP o HTTPS in Playwright e leggi titolo, URL e testo.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "browser_snapshot": {
+          "description": "Leggi titolo, URL e testo della pagina Playwright corrente.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        }
+      }
     }
   }
 }

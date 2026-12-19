@@ -128,3 +128,59 @@ test('il selettore Skill inserisce il comando nel turno corrente', async ({ page
   await skill.selectOption('')
   await expect(composer).toHaveValue('Verifica i test')
 })
+
+test('il thinking di Ollama viene mostrato separatamente nella cronologia', async ({ page }) => {
+  await page.route('**/api/harness/models', (route) =>
+    route.fulfill({ json: { models: [{ name: 'test-model' }] } }),
+  )
+  const thinking = 'Prima controllo i file.'
+  let completed = false
+  await page.route('**/api/harness/sessions/*', async (route) => {
+    if (!completed) return route.continue()
+    const id = route.request().url().split('/').at(-1)
+    return route.fulfill({
+      json: { id, turns: [{ user: 'Controlla i file', thinking, assistant: 'Verifica completata.' }] },
+    })
+  })
+  await page.route('**/api/harness', (route) => {
+    completed = true
+    return route.fulfill({
+      contentType: 'application/x-ndjson',
+      body: [
+        { thinkingDelta: thinking },
+        { delta: 'Verifica completata.' },
+        { end: true, ok: true, answer: 'Verifica completata.' },
+      ].map((event) => JSON.stringify(event)).join('\n') + '\n',
+    })
+  })
+  await page.goto('http://127.0.0.1:5187/harness/')
+  await page.locator('.ai-chat textarea').fill('Controlla i file')
+  await page.getByRole('button', { name: 'Invia messaggio' }).click()
+  const activity = page.locator('.activity-panel')
+  await expect(activity.getByText('Thinking di Ollama')).toBeVisible()
+  await expect(activity.getByText(thinking)).toBeAttached()
+  await expect(activity.getByText('Risposta AI')).toBeVisible()
+})
+
+test('il flag Thinking viene conservato quando si ricarica la console', async ({ page }) => {
+  await page.route('**/api/harness/models', (route) =>
+    route.fulfill({ json: { models: [{ name: 'test-model' }] } }),
+  )
+  await page.goto('http://127.0.0.1:5187/harness/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const thinking = page.getByRole('checkbox', { name: 'Thinking' })
+  const original = await thinking.isChecked()
+  const save = page.getByRole('button', { name: 'Salva e verifica' })
+  try {
+    await thinking.setChecked(!original)
+    await save.click()
+    await expect(page.getByText('Impostazioni salvate · Connessione riuscita')).toBeVisible()
+    await page.reload()
+    if (!(await thinking.isVisible())) await page.getByRole('button', { name: 'Settings' }).click()
+    await expect(thinking).toBeChecked({ checked: !original })
+  } finally {
+    await thinking.setChecked(original)
+    await save.click()
+    await expect(page.getByText('Impostazioni salvate · Connessione riuscita')).toBeVisible()
+  }
+})

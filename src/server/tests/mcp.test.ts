@@ -203,3 +203,23 @@ test(
     }
   },
 )
+
+test('la configurazione predefinita espone Playwright senza una cache MCP', async (context) => {
+  const { createMcpAdapter } = await import('../harness/runtime/mcp-adapter.ts')
+  const workspace = await mkdtemp(join(tmpdir(), 'atlante-mcp-config-'))
+  const adapter = await createMcpAdapter(workspace)
+  context.after(async () => {
+    try {
+      await adapter.close()
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+  const navigate = adapter.directTools.find(
+    ({ name }) => name === 'mcp_playwright_browser_navigate',
+  )
+  assert.ok(navigate)
+  assert.deepEqual(navigate.parameters.required, ['url'])
+  assert.ok(adapter.directTools.some(({ name }) => name === 'mcp_playwright_browser_snapshot'))
+  await assert.rejects(navigate.execute({ url: 'file:///tmp/test.html' }), /Protocollo URL/)
+})

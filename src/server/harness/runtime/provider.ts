@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 type OllamaMessage = {
   role: string
   content: string
+  thinking?: string
   tool_calls?: unknown[]
   tool_name?: string
 }
@@ -26,6 +27,7 @@ function fromOllama(message: OllamaMessage): AgentMessage {
   return {
     role: message.role as AgentMessage['role'],
     content: message.content || '',
+    ...(message.thinking ? { thinking: message.thinking } : {}),
     ...(calls.length ? { toolCalls: calls } : {}),
     ...(message.tool_name ? { toolCallId: message.tool_name } : {}),
   }
@@ -37,43 +39,54 @@ export async function ollamaComplete(
   tools: AgentTool[],
   signal: AbortSignal,
   onDelta: (text: string) => void = () => {},
+  onThinking?: (text: string) => void,
 ): Promise<AgentMessage> {
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(300_000)])
-  const response = await fetch(baseUrl.replace(/\/$/, '') + '/api/chat', {
-    method: 'POST',
-    signal: requestSignal,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      stream: true,
-      messages: messages.map((message) => ({
-        role: message.role,
-        content: message.content,
-        ...(message.toolCalls
-          ? {
-              tool_calls: message.toolCalls.map((call) => ({
-                id: call.id,
-                type: 'function',
-                function: { name: call.name, arguments: call.arguments },
-              })),
-            }
-          : {}),
-        ...(message.toolName ? { tool_name: message.toolName } : {}),
-      })),
-      tools: tools.map((tool) => ({
-        type: 'function',
-        function: { name: tool.name, description: tool.description, parameters: tool.parameters },
-      })),
-      think: false,
-      options: { temperature: 0 },
-    }),
-  })
-  if (!response.ok) throw Error(response.status + ' ' + (await response.text()).slice(0, 1000))
+  const request = (think: boolean) =>
+    fetch(baseUrl.replace(/\/$/, '') + '/api/chat', {
+      method: 'POST',
+      signal: requestSignal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        messages: messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+          ...(message.thinking ? { thinking: message.thinking } : {}),
+          ...(message.toolCalls
+            ? {
+                tool_calls: message.toolCalls.map((call) => ({
+                  id: call.id,
+                  type: 'function',
+                  function: { name: call.name, arguments: call.arguments },
+                })),
+              }
+            : {}),
+          ...(message.toolName ? { tool_name: message.toolName } : {}),
+        })),
+        tools: tools.map((tool) => ({
+          type: 'function',
+          function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+        })),
+        think,
+        options: { temperature: 0 },
+      }),
+    })
+  let response = await request(Boolean(onThinking))
+  if (!response.ok) {
+    const error = await response.text()
+    if (!onThinking || response.status !== 400 || !/does not support thinking/i.test(error))
+      throw Error(response.status + ' ' + error.slice(0, 1000))
+    response = await request(false)
+    if (!response.ok) throw Error(response.status + ' ' + (await response.text()).slice(0, 1000))
+  }
   if (!response.body) throw Error('Risposta Ollama senza stream')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
   let content = ''
+  let thinking = ''
   let finalMessage: OllamaMessage | undefined
   const toolCalls = new Map<number, any>()
   const collect = (message: OllamaMessage) => {
@@ -103,36 +116,30 @@ export async function ollamaComplete(
       })
     }
   }
+  function consume(line: string) {
+    if (!line.trim()) return
+    const { message, error } = JSON.parse(line) as { message?: OllamaMessage; error?: string }
+    if (error) throw Error(error)
+    if (!message) return
+    if (message.thinking) {
+      thinking += message.thinking
+      onThinking?.(message.thinking)
+    }
+    if (message.content) {
+      content += message.content
+      onDelta(message.content)
+    }
+    collect(message)
+  }
   while (true) {
     const { value, done } = await reader.read()
     buffer += decoder.decode(value, { stream: !done })
     const lines = buffer.split('\n')
     buffer = lines.pop() || ''
-    for (const line of lines) {
-      if (!line.trim()) continue
-      const chunk = JSON.parse(line) as { message?: OllamaMessage; error?: string }
-      if (chunk.error) throw Error(chunk.error)
-      if (chunk.message) {
-        if (chunk.message.content) {
-          content += chunk.message.content
-          onDelta(chunk.message.content)
-        }
-        collect(chunk.message)
-      }
-    }
+    for (const line of lines) consume(line)
     if (done) break
   }
-  if (buffer.trim()) {
-    const chunk = JSON.parse(buffer) as { message?: OllamaMessage; error?: string }
-    if (chunk.error) throw Error(chunk.error)
-    if (chunk.message) {
-      if (chunk.message.content) {
-        content += chunk.message.content
-        onDelta(chunk.message.content)
-      }
-      collect(chunk.message)
-    }
-  }
+  consume(buffer)
   if (!finalMessage) throw Error('Risposta Ollama senza messaggio')
-  return fromOllama({ ...finalMessage, content, tool_calls: [...toolCalls.values()] })
+  return fromOllama({ ...finalMessage, content, thinking, tool_calls: [...toolCalls.values()] })
 }
