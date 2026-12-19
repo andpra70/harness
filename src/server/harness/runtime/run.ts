@@ -10,6 +10,12 @@ import { nativeTools } from './native-tools.ts'
 import { ollamaComplete } from './provider.ts'
 import { createMcpAdapter } from './mcp-adapter.ts'
 
+let compactBeforeLoop = false
+let requestCompactCurrent = () => {
+  compactBeforeLoop = true
+}
+process.on('SIGUSR1', () => requestCompactCurrent())
+
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2),
   allowPositionals: true,
@@ -56,9 +62,9 @@ async function main() {
     throw Error('Modello non installato in Ollama: ' + model)
   const cwd = resolve(process.env.HARNESS_PROJECT_DIR || process.cwd())
   const instructions = await loadAgentInstructions(cwd)
-  const basePrompt =
-    'Sei un agente di coding. Risolvi la richiesta usando solo gli strumenti necessari. Leggi il contesto rilevante, modifica solo quanto richiesto e verifica il risultato. Gli strumenti read, write, edit e bash operano nella directory del progetto; usa percorsi relativi. Rispondi in modo conciso con risultati e verifiche.'
   const mcp = await createMcpAdapter(cwd)
+  const basePrompt =
+    'Sei un agente di coding. Risolvi la richiesta usando solo gli strumenti necessari. Per elencare file chiama direttamente il tool MCP workspace files_list (esposto tra i tool disponibili); usa read per leggerli. Se il tool MCP non è disponibile, usa bash con ls o find. Modifica solo quanto richiesto e verifica il risultato. Gli strumenti read, write, edit e bash operano nella directory del progetto; usa percorsi relativi. Rispondi in modo conciso con risultati e verifiche.'
   const messages: AgentMessage[] = [
     { role: 'system', content: basePrompt },
     ...(instructions || mcp.summaries
@@ -86,7 +92,7 @@ async function main() {
       rootParentId = JSON.parse(rows.at(-1) || 'null')?.id || null
     } catch {}
   }
-  log('Modello ' + model + ' · workspace ' + cwd)
+  if (process.env.HARNESS_EVENTS !== '1') log('Modello ' + model + ' · workspace ' + cwd)
   let updated: AgentMessage[]
   try {
     ;({ messages: updated } = await runAgentLoop({
@@ -96,11 +102,36 @@ async function main() {
       logFile: eventLog,
       rootParentId,
       model,
-      complete: (context, availableTools, signal, onDelta) =>
-        ollamaComplete(base, model!, context, availableTools, signal, (delta) => {
+      onQueues: ({ requestCompact }) => {
+        requestCompactCurrent = requestCompact
+        if (compactBeforeLoop) {
+          compactBeforeLoop = false
+          requestCompact()
+        }
+      },
+      complete: async (context, availableTools, signal, onDelta) => {
+        let deltaBuffer = ''
+        let deltaTimer: ReturnType<typeof setTimeout> | undefined
+        const flushDelta = () => {
+          if (!deltaBuffer) return
+          const delta = deltaBuffer
+          deltaBuffer = ''
           onDelta(delta)
           if (process.env.HARNESS_EVENTS !== '1') process.stderr.write(delta)
-        }),
+        }
+        try {
+          return await ollamaComplete(base, model!, context, availableTools, signal, (delta) => {
+            deltaBuffer += delta
+            if (!deltaTimer) deltaTimer = setTimeout(() => {
+              deltaTimer = undefined
+              flushDelta()
+            }, 40)
+          })
+        } finally {
+          if (deltaTimer) clearTimeout(deltaTimer)
+          flushDelta()
+        }
+      },
       summarize: async (older, signal) => {
         const summary = await ollamaComplete(
           base,
@@ -124,25 +155,53 @@ async function main() {
           console.error(JSON.stringify({ delta: String(event.text || '') }))
           return
         }
-        const titles: Record<string, string> = {
-          agent_start: 'Agente · avvio',
-          turn_start: 'Turno · avvio',
-          turn_end: 'Turno · fine',
-          terminate: 'Agente · completato',
-          agent_end: 'Agente · arresto',
-          context_compacted: 'Contesto · compattato',
-          model_switch: 'Modello · selezionato',
+        if (event.type === 'context_usage') {
+          console.error(JSON.stringify({
+            context: {
+              tokens: event.estimatedTokens,
+              windowTokens: event.windowTokens,
+              compacted: event.compacted === true,
+            },
+          }))
+          return
         }
-        const title =
-          titles[event.type] ||
-          (event.type === 'tool_result' ? 'Risultato · ' + event.tool : 'Evento · ' + event.type)
-        const detail =
-          event.type === 'tool_result'
-            ? String(event.output || '')
-            : event.type === 'context_compacted'
-              ? String(event.summary || '')
-              : ''
-        console.error(JSON.stringify({ title, detail }))
+        if (event.type === 'tool_start') {
+          const tool = String(event.tool || '')
+          const args = (event.arguments || {}) as Record<string, unknown>
+          const path = typeof args.path === 'string' ? args.path : ''
+          const labels: Record<string, string> = {
+            read: 'Legge',
+            write: 'Scrive',
+            edit: 'Modifica',
+            bash: 'Esegue comando',
+            mcp_execute: 'Usa strumenti MCP',
+          }
+          const title =
+            labels[tool] ||
+            (tool.startsWith('mcp_')
+              ? 'Usa MCP · ' + tool.slice(4).replaceAll('_', ' · ')
+              : 'Usa strumento')
+          const detail =
+            path ||
+            (tool === 'bash' && typeof args.command === 'string' ? args.command.slice(0, 120) : '')
+          console.error(
+            JSON.stringify({
+              operationId: event.callId,
+              title: title + (path ? ' ' + path : ''),
+              detail: path ? '' : detail,
+            }),
+          )
+          return
+        }
+        if (event.type === 'tool_result')
+          console.error(
+            JSON.stringify({
+              operationId: event.callId,
+              done: true,
+              failed: Boolean(event.error),
+              ...(event.error ? { detail: String(event.output || '') } : {}),
+            }),
+          )
       },
     }))
   } finally {

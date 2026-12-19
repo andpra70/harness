@@ -22,6 +22,7 @@ if (projectDirectory !== workspaceRoot && projectDirectory.startsWith(workspaceR
 
 const decisions = new Map<string, (approved: boolean) => void>()
 const activeSessions = new Set<string>()
+const activeProcesses = new Map<string, ReturnType<typeof spawn>>()
 
 let ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
 const settingsPath = resolve(workspaceRoot, '.atlante', 'settings.json')
@@ -115,6 +116,15 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         return reply(413, 'Richiesta troppo lunga.')
     }
     const body = JSON.parse(data)
+    if (req.url?.split('?')[0] === '/compact') {
+      if (!isSessionId(body.sessionId)) return reply(400, 'Seleziona una sessione valida.')
+      const sessionKey = projectDirectory + ':' + body.sessionId
+      const activeProcess = activeProcesses.get(sessionKey)
+      if (!activeProcess?.pid || activeProcess.exitCode !== null)
+        return reply(409, 'Nessuna esecuzione attiva da compattare.')
+      if (!activeProcess.kill('SIGUSR1')) return reply(409, 'Richiesta di compattazione non inviata.')
+      return reply(202, 'Compattazione richiesta.')
+    }
     if (req.url === '/sessions') {
       const session = await createSession(projectDirectory)
       res.writeHead(201, { 'Content-Type': 'application/json' })
@@ -237,18 +247,44 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
       await saveSession(projectDirectory, session)
       return reply(500, 'Avvio dell’agente non riuscito: ' + String(error))
     }
+    activeProcesses.set(sessionKey, proc)
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' })
     res.flushHeaders()
-    const operations: Array<{ title: string; detail?: string; time?: string; risk?: string }> = []
+    const operations: Array<{
+      title: string
+      detail?: string
+      time?: string
+      risk?: string
+      operationId?: string
+      done?: boolean
+      failed?: boolean
+    }> = []
     const send = (entry: object) => {
-      const value = entry as { title?: unknown; detail?: unknown; time?: unknown; risk?: unknown }
+      const value = entry as {
+        title?: unknown
+        detail?: unknown
+        time?: unknown
+        risk?: unknown
+        operationId?: unknown
+        done?: unknown
+        failed?: unknown
+      }
       if (typeof value.title === 'string')
         operations.push({
           title: value.title,
           ...(typeof value.detail === 'string' ? { detail: value.detail } : {}),
           ...(typeof value.time === 'string' ? { time: value.time } : {}),
           ...(typeof value.risk === 'string' ? { risk: value.risk } : {}),
+          ...(typeof value.operationId === 'string' ? { operationId: value.operationId } : {}),
         })
+      if (typeof value.operationId === 'string' && value.done === true) {
+        const operation = operations.find((item) => item.operationId === value.operationId)
+        if (operation) {
+          operation.done = true
+          operation.failed = value.failed === true
+          if (operation.failed && typeof value.detail === 'string') operation.detail = value.detail
+        }
+      }
       if (!res.destroyed) res.write(JSON.stringify(entry) + '\n')
     }
     const pending = new Set<string>()
@@ -310,6 +346,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     proc.on('close', (code) => {
       processClosed = true
       activeSessions.delete(sessionKey)
+      activeProcesses.delete(sessionKey)
       void readSession(projectDirectory, body.sessionId)
         .then((current) => {
           const turn = current.turns.find((entry) => entry.id === turnId)

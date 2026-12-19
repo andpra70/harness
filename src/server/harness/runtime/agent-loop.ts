@@ -35,6 +35,7 @@ export type AgentLoopOptions = {
   onQueues?: (queues: {
     steeringQueue: ReturnType<typeof createQueue>
     followUpQueue: ReturnType<typeof createQueue>
+    requestCompact: () => void
   }) => void
 }
 
@@ -57,40 +58,56 @@ export async function runAgentLoop(options: AgentLoopOptions) {
   if (options.signal?.aborted) abort()
   const steeringQueue = createQueue()
   const followUpQueue = createQueue()
-  options.onQueues?.({ steeringQueue, followUpQueue })
+  let compactRequested = false
+  const requestCompact = () => {
+    compactRequested = true
+  }
+  options.onQueues?.({ steeringQueue, followUpQueue, requestCompact })
   let parentId: string | null = options.rootParentId ?? null
   let persistence = Promise.resolve()
   const emit = (event: AgentEvent) => {
+    options.emit?.(event)
+    if (!options.logFile || event.type === 'stream_delta') return
     const row = { id: randomUUID(), parentId, timestamp: new Date().toISOString(), ...event }
     parentId = row.id
-    options.emit?.(event)
-    if (options.logFile)
-      persistence = persistence.then(async () => {
-        await mkdir(dirname(options.logFile!), { recursive: true })
-        await appendFile(options.logFile!, JSON.stringify(row) + '\n', { mode: 0o600 })
-      })
+    persistence = persistence.then(async () => {
+      await mkdir(dirname(options.logFile!), { recursive: true })
+      await appendFile(options.logFile!, JSON.stringify(row) + '\n', { mode: 0o600 })
+    })
   }
   const persistMessage = (message: AgentMessage) => emit({ type: 'message', message })
   emit({ type: 'agent_start' })
   if (options.model) emit({ type: 'model_switch', model: options.model })
   for (const message of messages) persistMessage(message)
+  let emptyResponses = 0
   try {
     while (!controller.signal.aborted) {
       const maxChars = options.maxContextChars ?? 120_000
       const contextChars = messages.reduce((total, item) => total + JSON.stringify(item).length, 0)
       const estimatedTokens = Math.ceil(contextChars / 4)
-      if (contextChars > maxChars && options.summarize) {
+      const manual = compactRequested
+      let compacted = false
+      if ((contextChars > maxChars || manual) && options.summarize) {
+        compactRequested = false
         const keepCount = Math.max(1, messages.length - 9)
         const keep = messages.splice(1, keepCount)
         const summary = await options.summarize(keep, controller.signal)
-        const compacted: AgentMessage = {
+        const compactedMessage: AgentMessage = {
           role: 'system',
           content: 'Sintesi del contesto precedente:\n' + summary,
         }
-        messages.splice(1, 0, compacted)
-        emit({ type: 'context_compacted', removedMessages: keep.length, estimatedTokens, summary })
-        persistMessage(compacted)
+        messages.splice(1, 0, compactedMessage)
+        emit({ type: 'context_compacted', removedMessages: keep.length, estimatedTokens, summary, manual })
+        persistMessage(compactedMessage)
+        compacted = true
       }
+      const currentChars = messages.reduce((total, item) => total + JSON.stringify(item).length, 0)
+      emit({
+        type: 'context_usage',
+        estimatedTokens: Math.ceil(currentChars / 4),
+        windowTokens: Math.ceil(maxChars / 4),
+        compacted,
+      })
       emit({ type: 'turn_start' })
       const assistant = await options.complete(messages, tools, controller.signal, (text) =>
         emit({ type: 'stream_delta', text }),
@@ -99,6 +116,21 @@ export async function runAgentLoop(options: AgentLoopOptions) {
       persistMessage(assistant)
       const calls = assistant.toolCalls || []
       if (!calls.length) {
+        if (!assistant.content.trim()) {
+          if (emptyResponses++ === 0) {
+            const retry: AgentMessage = {
+              role: 'user',
+              content:
+                'La risposta precedente era vuota. Completa la richiesta con una risposta testuale oppure usa uno strumento disponibile.',
+            }
+            messages.push(retry)
+            persistMessage(retry)
+            continue
+          }
+          throw Error('Il modello ha restituito una risposta vuota senza chiamare strumenti.')
+        }
+        emptyResponses = 0
+        if (compactRequested) continue
         if (followUpQueue.length) {
           for (const message of followUpQueue.drain()) {
             messages.push(message)
@@ -110,6 +142,13 @@ export async function runAgentLoop(options: AgentLoopOptions) {
         emit({ type: 'terminate' })
         break
       }
+      for (const call of calls)
+        emit({
+          type: 'tool_start',
+          tool: call.name,
+          callId: call.id,
+          arguments: call.arguments,
+        })
       const results = await Promise.all(
         calls.map(async (call) => {
           const tool = tools.find((candidate) => candidate.name === call.name)
@@ -126,7 +165,13 @@ export async function runAgentLoop(options: AgentLoopOptions) {
       )
       for (const result of results) {
         const output = result.error ? 'Errore: ' + result.error : result.output || ''
-        emit({ type: 'tool_result', tool: result.call.name, callId: result.call.id, output })
+        emit({
+          type: 'tool_result',
+          tool: result.call.name,
+          callId: result.call.id,
+          error: Boolean(result.error),
+          output,
+        })
         const message: AgentMessage = {
           role: 'tool',
           toolCallId: result.call.id,

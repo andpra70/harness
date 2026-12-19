@@ -14,6 +14,10 @@ type Entry = {
   ok?: boolean
   answer?: string
   delta?: string
+  operationId?: string
+  done?: boolean
+  failed?: boolean
+  context?: { tokens: number; windowTokens: number; compacted?: boolean }
 }
 function readableDetail(detail: string) {
   try {
@@ -33,6 +37,11 @@ function operationTitle(title: string) {
     .replace(/ · autorizzazione richiesta/, ' · In attesa di approvazione')
     .replace(/ · autorizzata/, ' · Approvata')
     .replace(/ · negata/, ' · Negata')
+}
+function isTechnicalEntry(title: string) {
+  return /^(?:Agente · (?:avvio|arresto|completato)|Turno ·|Modello ·|Contesto ·|Evento ·|Risultato ·|Prompt Ollama|Risposta Ollama|Piano ·|Progetto · pianificazione)/i.test(
+    title,
+  )
 }
 function fileChange(detail = '') {
   const marker = '\n@@FILE_SUMMARY@@ '
@@ -69,6 +78,9 @@ export default function Harness() {
   const taskInput = useRef<HTMLTextAreaElement>(null)
   const [logs, setLogs] = useState<Entry[]>([])
   const [answer, setAnswer] = useState('')
+  const [contextTokens, setContextTokens] = useState(0)
+  const [contextWindowTokens, setContextWindowTokens] = useState(30000)
+  const [compactionQueued, setCompactionQueued] = useState(false)
   const [status, setStatus] = useState('Pronto')
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<Entry>()
@@ -86,6 +98,8 @@ export default function Harness() {
   const [rightWidth, setRightWidth] = useState(typeof savedUi.rightWidth === 'number' ? savedUi.rightWidth : 390)
   const controller = useRef<AbortController | null>(null)
   const logBottom = useRef<HTMLDivElement>(null)
+  const pendingAnswerDelta = useRef('')
+  const answerFrame = useRef<number | null>(null)
   async function loadModels(endpoint = ollamaUrl) {
     setOllamaUrl(endpoint)
     const response = await fetch(import.meta.env.BASE_URL + 'api/harness/models')
@@ -167,7 +181,14 @@ export default function Harness() {
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
     if (rightTab === 'log') logBottom.current?.scrollIntoView({ block: 'end' })
-  }, [logs, approvals, answer, rightTab])
+  }, [logs, approvals, rightTab])
+  function flushAnswerDelta() {
+    if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+    answerFrame.current = null
+    const delta = pendingAnswerDelta.current
+    pendingAnswerDelta.current = ''
+    if (delta) setAnswer((current) => current + delta)
+  }
   async function decide(approval: string, allow: boolean) {
     if (sending) return
     setSending(true)
@@ -204,6 +225,22 @@ export default function Harness() {
       setSettingsStatus('Connessione non riuscita: ' + String(error))
     }
   }
+  async function compactContext() {
+    if (!busy || !sessionId || compactionQueued) return
+    setCompactionQueued(true)
+    try {
+      const response = await fetch(import.meta.env.BASE_URL + 'api/harness/compact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId }),
+      })
+      if (!response.ok) throw Error(await response.text())
+      setStatus('Compattazione in coda')
+    } catch (error) {
+      setCompactionQueued(false)
+      setStatus(String(error))
+    }
+  }
   async function run(e: React.FormEvent) {
     e.preventDefault()
     setRightTab('log')
@@ -220,6 +257,11 @@ export default function Harness() {
     setBusy(true)
     setStatus('In esecuzione')
     setAnswer('')
+    pendingAnswerDelta.current = ''
+    if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+    answerFrame.current = null
+    setContextTokens(0)
+    setCompactionQueued(false)
     setLogs([])
     setApprovals([])
     try {
@@ -241,6 +283,30 @@ export default function Harness() {
         for (const line of lines) {
           if (!line) continue
           const entry: Entry = JSON.parse(line)
+          if (entry.operationId && typeof entry.done === 'boolean') {
+            setLogs((current) =>
+              current.map((item) =>
+                item.operationId === entry.operationId
+                  ? {
+                      ...item,
+                      done: entry.done,
+                      failed: entry.failed,
+                      detail: entry.detail || item.detail,
+                    }
+                  : item,
+              ),
+            )
+            continue
+          }
+          if (entry.context) {
+            setContextTokens(entry.context.tokens)
+            setContextWindowTokens(entry.context.windowTokens)
+            if (entry.context.compacted) {
+              setCompactionQueued(false)
+              setStatus('Contesto compattato')
+            }
+            continue
+          }
           if (entry.approval) {
             setPending(entry)
             setApprovals((current) => [...current, entry])
@@ -248,10 +314,21 @@ export default function Harness() {
           }
           if (entry.end) {
             finished = true
+            pendingAnswerDelta.current = ''
+            if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+            answerFrame.current = null
             setAnswer(entry.answer || '')
             setStatus(entry.ok ? 'Completato' : 'Errore')
           } else if (typeof entry.delta === 'string') {
-            setAnswer((current) => current + entry.delta)
+            pendingAnswerDelta.current += entry.delta
+            if (answerFrame.current === null) {
+              answerFrame.current = requestAnimationFrame(() => {
+                const delta = pendingAnswerDelta.current
+                pendingAnswerDelta.current = ''
+                answerFrame.current = null
+                if (delta) setAnswer((current) => current + delta)
+              })
+            }
           } else setLogs((old) => [...old, entry])
         }
       }
@@ -260,6 +337,7 @@ export default function Harness() {
       setStatus(abort.signal.aborted ? 'Interrotto' : String(error))
       abort.abort()
     } finally {
+      flushAnswerDelta()
       if (sessionId) {
         await loadSession(sessionId).catch(() => {})
         await refreshSessions().catch(() => {})
@@ -267,6 +345,7 @@ export default function Harness() {
       setPending(undefined)
       setApprovals([])
       setBusy(false)
+      setCompactionQueued(false)
       controller.current = null
     }
   }
@@ -385,6 +464,7 @@ export default function Harness() {
                 ) : (
                   <ol className="operation-list">
                     {logs.map((entry, index) => {
+                      if (isTechnicalEntry(entry.title)) return null
                       const change = fileChange(entry.detail)
                       if (change) return null
                       const followingChanges = logs
@@ -410,7 +490,7 @@ export default function Harness() {
                         }
                       >
                         <div className="operation-heading">
-                          <span className="operation-icon">{entry.title.startsWith('Richiesta') ? '↗' : entry.title.startsWith('Risposta') ? '✦' : '•'}</span>
+                          <span className="operation-icon">{entry.failed ? '!' : entry.done ? '✓' : entry.approval ? '↗' : '•'}</span>
                           <span className="operation-title">{operationTitle(entry.title)}</span>
                           {entry.time && <time>{entry.time}</time>}
                         </div>
@@ -463,6 +543,19 @@ export default function Harness() {
                   {models.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               </label>
+              <small className="chat-context" title="Stima token del contesto rispetto al limite Harness">
+                ~{contextTokens.toLocaleString('it-IT')} / {contextWindowTokens.toLocaleString('it-IT')} tok
+              </small>
+              <button
+                className="context-compact"
+                type="button"
+                disabled={!busy || compactionQueued}
+                onClick={() => void compactContext()}
+                aria-label="Compatta contesto"
+                title="Compatta il contesto alla prossima pausa"
+              >
+                ↧
+              </button>
             </div>
             <div className="chat-composer">
               <textarea

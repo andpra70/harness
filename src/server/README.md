@@ -26,7 +26,7 @@ Non mostrano conferme: usano i permessi del processo e il progetto corrente come
 
 ## MCP opzionale
 
-I server MCP sono configurati in `mcp.json` nella radice del progetto oppure in `.atlante/mcp.json`. Non vengono avviati all’inizio della sessione: l’agente riceve una descrizione breve e `mcp_execute` apre il server alla prima chiamata. Il wrapper accetta snippet JavaScript asincroni che usano `await mcp.call(server, tool, args)`; il risultato restituito al modello è limitato a 12 KiB. I metadati dei tool vengono memorizzati in `.atlante/mcp-tools.json`. `keepAlive` mantiene il server attivo per la sessione; `directTools` espone direttamente i tool presenti nella cache dopo il primo utilizzo.
+I server MCP sono configurati nel `mcp.json` di progetto oppure in `.atlante/mcp.json`; il repository fornisce anche un `mcp.json` predefinito con il server workspace. Le configurazioni di progetto aggiungono o sostituiscono server per nome. Non vengono avviati all’inizio della sessione: l’agente riceve una descrizione breve e `mcp_execute` apre il server alla prima chiamata. Il wrapper accetta snippet JavaScript asincroni che usano `await mcp.call(server, tool, args)`; il risultato restituito al modello è limitato a 12 KiB. I metadati dei tool vengono memorizzati in `.atlante/mcp-tools.json`. `keepAlive` mantiene il server attivo per la sessione; `directTools` espone direttamente i tool presenti nella cache dopo il primo utilizzo.
 
 Esempio:
 

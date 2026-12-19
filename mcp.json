@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "workspace": {
+      "command": "node",
+      "args": ["${HARNESS_REPO_ROOT}/src/server/harness/mcp/server.ts"],
+      "summary": "Workspace del progetto selezionato: files_list elenca file e directory, files_read legge un file; file_write e file_mkdir modificano il workspace. Usa mcp.tools('workspace') per gli schemi completi.",
+      "keepAlive": true,
+      "directTools": ["files_list", "files_read"],
+      "directToolSchemas": {
+        "files_list": {
+          "description": "Elenca una directory del progetto selezionato",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"],
+            "additionalProperties": false
+          }
+        },
+        "files_read": {
+          "description": "Legge un file del progetto selezionato",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "approveTools": "destructive"
+    }
+  }
+}

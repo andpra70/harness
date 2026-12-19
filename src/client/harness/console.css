@@ -699,11 +699,36 @@
 .chat-selectors {
   display: flex;
   min-width: 0;
-  width: 72%;
+  width: auto;
+  flex: 1 1 36%;
   justify-content: flex-end;
   gap: 5px;
 }
 .chat-selectors select { flex: 1 1 50%; }
+.chat-context {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.context-compact {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0c1117;
+  color: var(--text);
+  cursor: pointer;
+}
+.context-compact:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.55;
+}
 .chat-composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 30px;

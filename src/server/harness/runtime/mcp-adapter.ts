@@ -19,14 +19,25 @@ type McpServerConfig = {
   approveTools?: 'destructive' | boolean
   summary?: string
   directTools?: string[]
+  directReadOnlyTools?: boolean
+  directToolSchemas?: Record<string, { description?: string; inputSchema: Record<string, unknown> }>
 }
 type RunningServer = { client: Client; config: McpServerConfig }
 
 export async function createMcpAdapter(cwd: string) {
+  const defaultConfigPath = resolve(import.meta.dirname, '../../../../mcp.json')
   let config: { mcpServers?: Record<string, McpServerConfig> } = {}
+  try {
+    config = JSON.parse(await readFile(defaultConfigPath, 'utf8'))
+  } catch {}
   for (const file of [resolve(cwd, 'mcp.json'), resolve(cwd, '.atlante', 'mcp.json')]) {
     try {
-      config = JSON.parse(await readFile(file, 'utf8'))
+      const projectConfig = JSON.parse(await readFile(file, 'utf8'))
+      config = {
+        ...config,
+        ...projectConfig,
+        mcpServers: { ...config.mcpServers, ...projectConfig.mcpServers },
+      }
       break
     } catch {}
   }
@@ -62,8 +73,12 @@ export async function createMcpAdapter(cwd: string) {
       if (!setting.command) throw Error('Configurazione MCP senza command o url: ' + name)
       transport = new StdioClientTransport({
         command: setting.command,
-        args: setting.args || [],
-        env: { ...process.env, ...setting.env },
+        args: (setting.args || []).map((value) =>
+          value.replace(/\$\{([A-Z0-9_]+)\}/g, (_, key: string) =>
+            key === 'HARNESS_REPO_ROOT' ? resolve(import.meta.dirname, '../../../../') : process.env[key] || '',
+          ),
+        ),
+        env: { ...process.env, HARNESS_REPO_ROOT: resolve(import.meta.dirname, '../../../../'), ...setting.env },
         cwd,
       })
     }
@@ -95,6 +110,13 @@ export async function createMcpAdapter(cwd: string) {
       }
     }
   }
+  async function getCachedTools(name: string) {
+    const setting = servers[name]
+    if (!setting) throw Error('Server MCP non configurato: ' + name)
+    const cached = toolCache[name]
+    if (cached?.length) return cached
+    return discover(name)
+  }
   async function invoke(serverName: string, toolName: string, args: Record<string, unknown>) {
     const setting = servers[serverName]
     if (!setting) throw Error('Server MCP non configurato: ' + serverName)
@@ -103,9 +125,7 @@ export async function createMcpAdapter(cwd: string) {
     await cacheTools(serverName, listed)
     const target = listed.tools.find((item) => item.name === toolName)
     if (!target) throw Error('Tool MCP inesistente: ' + serverName + '.' + toolName)
-    const destructive =
-      target.annotations?.destructiveHint === true ||
-      /delete|remove|write|create|update|send|run/i.test(target.name)
+    const destructive = isDestructiveTool(target)
     if (setting.approveTools === true || (setting.approveTools === 'destructive' && destructive)) {
       const approval = randomUUID()
       const previous = approvalChain
@@ -153,9 +173,17 @@ export async function createMcpAdapter(cwd: string) {
   }
   const directTools: AgentTool[] = Object.entries(servers).flatMap(([serverName, setting]) => {
     const selected = setting.directTools || []
-    return (toolCache[serverName] || [])
+    const knownTools = new Map(
+      (toolCache[serverName] || []).map((item) => [item.name, item]),
+    )
+    for (const [name, schema] of Object.entries(setting.directToolSchemas || {}))
+      if (!knownTools.has(name)) knownTools.set(name, { name, ...schema })
+    return [...knownTools.values()]
       .filter(
-        (item) => selected.includes(item.name) || selected.includes(serverName + '/' + item.name),
+        (item) =>
+          selected.includes(item.name) ||
+          selected.includes(serverName + '/' + item.name) ||
+          (setting.directReadOnlyTools === true && !isDestructiveTool(item)),
       )
       .map((item) => ({
         name:
@@ -201,7 +229,7 @@ export async function createMcpAdapter(cwd: string) {
           }
           const discoverTools = async (serverName: unknown) => {
             if (typeof serverName !== 'string') throw Error('Nome server MCP non valido')
-            return discover(serverName)
+            return getCachedTools(serverName)
           }
           const sandbox = { mcp: Object.freeze({ call: bridge, tools: discoverTools }) }
           const result = await runInNewContext('(async () => {\n' + script + '\n})()', sandbox, {
@@ -225,4 +253,13 @@ export async function createMcpAdapter(cwd: string) {
       await Promise.all(running.map(({ client }) => client.close()))
     },
   }
+}
+
+function isDestructiveTool(tool: {
+  name: string
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
+}) {
+  if (tool.annotations?.readOnlyHint === true) return false
+  if (tool.annotations?.destructiveHint === true) return true
+  return /delete|remove|write|create|update|send|run|execute|mkdir|edit/i.test(tool.name)
 }
