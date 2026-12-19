@@ -1,0 +1,228 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
+import type { AgentTool } from './agent-loop.ts'
+import { randomUUID } from 'node:crypto'
+import { createInterface } from 'node:readline'
+
+type McpServerConfig = {
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  transport?: 'stdio' | 'streamable-http' | 'sse'
+  keepAlive?: boolean
+  approveTools?: 'destructive' | boolean
+  summary?: string
+  directTools?: string[]
+}
+type RunningServer = { client: Client; config: McpServerConfig }
+
+export async function createMcpAdapter(cwd: string) {
+  let config: { mcpServers?: Record<string, McpServerConfig> } = {}
+  for (const file of [resolve(cwd, 'mcp.json'), resolve(cwd, '.atlante', 'mcp.json')]) {
+    try {
+      config = JSON.parse(await readFile(file, 'utf8'))
+      break
+    } catch {}
+  }
+  const servers = config.mcpServers || {}
+  const active = new Map<string, RunningServer>()
+  const toolCachePath = resolve(cwd, '.atlante', 'mcp-tools.json')
+  let toolCache: Record<
+    string,
+    Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }>
+  > = {}
+  try {
+    toolCache = JSON.parse(await readFile(toolCachePath, 'utf8'))
+  } catch {}
+  let approvalChain = Promise.resolve()
+  const descriptions = Object.entries(servers)
+    .map(
+      ([name, item]) =>
+        '- ' + name + ': ' + (item.summary || 'MCP server; tool schemas caricate al primo uso.'),
+    )
+    .join('\n')
+  async function connect(name: string, setting: McpServerConfig) {
+    const cached = active.get(name)
+    if (cached) return cached
+    const client = new Client({ name: 'atlante-' + name, version: '1.0.0' })
+    let transport
+    if (setting.url) {
+      const url = new URL(setting.url)
+      transport =
+        setting.transport === 'sse'
+          ? new SSEClientTransport(url)
+          : new StreamableHTTPClientTransport(url)
+    } else {
+      if (!setting.command) throw Error('Configurazione MCP senza command o url: ' + name)
+      transport = new StdioClientTransport({
+        command: setting.command,
+        args: setting.args || [],
+        env: { ...process.env, ...setting.env },
+        cwd,
+      })
+    }
+    await client.connect(transport)
+    const connected = { client, config: setting }
+    active.set(name, connected)
+    return connected
+  }
+  async function cacheTools(name: string, listed: Awaited<ReturnType<Client['listTools']>>) {
+    toolCache[name] = listed.tools.map((item) => ({
+      name: item.name,
+      description: item.description,
+      inputSchema: item.inputSchema as Record<string, unknown>,
+    }))
+    await mkdir(resolve(cwd, '.atlante'), { recursive: true })
+    await writeFile(toolCachePath, JSON.stringify(toolCache, null, 2), { mode: 0o600 })
+    return toolCache[name]
+  }
+  async function discover(name: string) {
+    const setting = servers[name]
+    if (!setting) throw Error('Server MCP non configurato: ' + name)
+    const server = await connect(name, setting)
+    try {
+      return await cacheTools(name, await server.client.listTools())
+    } finally {
+      if (!setting.keepAlive) {
+        active.delete(name)
+        await server.client.close()
+      }
+    }
+  }
+  async function invoke(serverName: string, toolName: string, args: Record<string, unknown>) {
+    const setting = servers[serverName]
+    if (!setting) throw Error('Server MCP non configurato: ' + serverName)
+    const server = await connect(serverName, setting)
+    const listed = await server.client.listTools()
+    await cacheTools(serverName, listed)
+    const target = listed.tools.find((item) => item.name === toolName)
+    if (!target) throw Error('Tool MCP inesistente: ' + serverName + '.' + toolName)
+    const destructive =
+      target.annotations?.destructiveHint === true ||
+      /delete|remove|write|create|update|send|run/i.test(target.name)
+    if (setting.approveTools === true || (setting.approveTools === 'destructive' && destructive)) {
+      const approval = randomUUID()
+      const previous = approvalChain
+      let finish!: () => void
+      approvalChain = new Promise<void>((resolveNext) => {
+        finish = resolveNext
+      })
+      await previous
+      try {
+        const answer = await new Promise<string>((resolveAnswer) => {
+          const input = createInterface({ input: process.stdin })
+          input.once('line', (line) => {
+            input.close()
+            resolveAnswer(line)
+          })
+          console.error(
+            JSON.stringify({
+              title: 'MCP · autorizzazione richiesta',
+              detail: serverName + '.' + toolName + '\n' + JSON.stringify(args, null, 2),
+              approval,
+            }),
+          )
+        })
+        if (answer !== 'allow ' + approval) throw Error('Operazione MCP negata')
+      } finally {
+        finish()
+      }
+    }
+    try {
+      const result = await server.client.callTool({ name: toolName, arguments: args })
+      if (result.isError)
+        throw Error(
+          result.content.map((item) => (item.type === 'text' ? item.text : '')).join('\n'),
+        )
+      return result.content
+        .map((item) => (item.type === 'text' ? item.text : JSON.stringify(item)))
+        .join('\n')
+        .slice(0, 12000)
+    } finally {
+      if (!setting.keepAlive) {
+        active.delete(serverName)
+        await server.client.close()
+      }
+    }
+  }
+  const directTools: AgentTool[] = Object.entries(servers).flatMap(([serverName, setting]) => {
+    const selected = setting.directTools || []
+    return (toolCache[serverName] || [])
+      .filter(
+        (item) => selected.includes(item.name) || selected.includes(serverName + '/' + item.name),
+      )
+      .map((item) => ({
+        name:
+          'mcp_' +
+          serverName.replace(/[^a-zA-Z0-9_-]/g, '_') +
+          '_' +
+          item.name.replace(/[^a-zA-Z0-9_-]/g, '_'),
+        description: item.description || 'Tool MCP ' + serverName + '.' + item.name,
+        parameters: item.inputSchema,
+        execute: (args: Record<string, unknown>) => invoke(serverName, item.name, args),
+      }))
+  })
+  const tool: AgentTool | undefined = Object.keys(servers).length
+    ? {
+        name: 'mcp_execute',
+        description:
+          'Esegue uno script JavaScript asincrono. Scopri gli schemi al primo uso con `await mcp.tools(server)`, poi concatena chiamate con `await mcp.call(server, tool, args)` e restituisci un risultato compatto. Server configurati:\n' +
+          descriptions,
+        parameters: {
+          type: 'object',
+          properties: {
+            script: {
+              type: 'string',
+              description:
+                'Snippet JavaScript; usa await mcp.tools(server) per i JSON schema, await mcp.call(server, tool, args) e return per il risultato.',
+            },
+          },
+          required: ['script'],
+          additionalProperties: false,
+        },
+        execute: async ({ script }) => {
+          if (typeof script !== 'string' || script.length > 12000)
+            throw Error('Script MCP non valido o troppo lungo')
+          const bridge = async (serverName: unknown, toolName: unknown, args: unknown) => {
+            if (
+              typeof serverName !== 'string' ||
+              typeof toolName !== 'string' ||
+              !args ||
+              typeof args !== 'object'
+            )
+              throw Error('Chiamata MCP non valida')
+            return invoke(serverName, toolName, args as Record<string, unknown>)
+          }
+          const discoverTools = async (serverName: unknown) => {
+            if (typeof serverName !== 'string') throw Error('Nome server MCP non valido')
+            return discover(serverName)
+          }
+          const sandbox = { mcp: Object.freeze({ call: bridge, tools: discoverTools }) }
+          const result = await runInNewContext('(async () => {\n' + script + '\n})()', sandbox, {
+            timeout: 30000,
+            contextCodeGeneration: { strings: false, wasm: false },
+          })
+          return (typeof result === 'string' ? result : JSON.stringify(result ?? null)).slice(
+            0,
+            12000,
+          )
+        },
+      }
+    : undefined
+  return {
+    tool,
+    directTools,
+    summaries: descriptions,
+    close: async () => {
+      const running = [...active.values()]
+      active.clear()
+      await Promise.all(running.map(({ client }) => client.close()))
+    },
+  }
+}

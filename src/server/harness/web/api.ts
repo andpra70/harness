@@ -23,14 +23,8 @@ if (projectDirectory !== workspaceRoot && projectDirectory.startsWith(workspaceR
 const decisions = new Map<string, (approved: boolean) => void>()
 const activeSessions = new Set<string>()
 
-const generations = new Map<string, (text: string) => void>()
 let ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434'
 const settingsPath = resolve(workspaceRoot, '.atlante', 'settings.json')
-const agentsPath = resolve(workspaceRoot, '.atlante', 'agents.json')
-const agentRoles = ['analyst', 'planner', 'developer', 'tester', 'deployer', 'security'] as const
-const defaultAgents = Object.fromEntries(
-  agentRoles.map((role) => [role, { model: '', skill: '' }]),
-)
 try {
   const saved = JSON.parse(await readFile(settingsPath, 'utf8'))
   if (typeof saved.ollamaUrl === 'string') ollamaUrl = saved.ollamaUrl
@@ -103,15 +97,6 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     }
     return
   }
-  if (req.method === 'GET' && req.url === '/agents') {
-    let agents = defaultAgents
-    try {
-      agents = { ...agents, ...JSON.parse(await readFile(agentsPath, 'utf8')) }
-    } catch {}
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify(agents))
-    return
-  }
   if (req.url === '/settings' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ ollamaUrl }))
@@ -125,23 +110,11 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     for await (const part of req) {
       data += part
       if (
-        data.length > (req.url === '/editor' || req.url === '/generation' ? 8 * 1024 * 1024 : 20000)
+        data.length > (req.url === '/editor' ? 8 * 1024 * 1024 : 20000)
       )
         return reply(413, 'Richiesta troppo lunga.')
     }
     const body = JSON.parse(data)
-    if (req.url === '/agents') {
-      if (!body.agents || typeof body.agents !== 'object') return reply(400, 'Configurazione agenti non valida.')
-      const agents = Object.fromEntries(agentRoles.map((role) => {
-        const item = body.agents[role]
-        if (!item || typeof item.model !== 'string' || typeof item.skill !== 'string')
-          throw Error('Configurazione non valida per ' + role)
-        return [role, { model: item.model.slice(0, 200), skill: item.skill.slice(0, 12000) }]
-      }))
-      await mkdir(resolve(workspaceRoot, '.atlante'), { recursive: true })
-      await writeFile(agentsPath, JSON.stringify(agents, null, 2), { mode: 0o600 })
-      return reply(200, JSON.stringify(agents))
-    }
     if (req.url === '/sessions') {
       const session = await createSession(projectDirectory)
       res.writeHead(201, { 'Content-Type': 'application/json' })
@@ -172,13 +145,6 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
       await mkdir(resolve(workspaceRoot, '.atlante'), { recursive: true })
       await writeFile(settingsPath, JSON.stringify({ ollamaUrl }, null, 2), { mode: 0o600 })
       return reply(200, JSON.stringify({ ollamaUrl }))
-    }
-    if (req.url === '/generation') {
-      const send = generations.get(body.id)
-      if (!send || typeof body.text !== 'string') return reply(409, 'Generazione scaduta')
-      generations.delete(body.id)
-      send(body.text)
-      return reply(200, 'OK')
     }
     if (req.url?.split('?')[0] === '/decision') {
       const decide = decisions.get(body.approval)
@@ -258,11 +224,7 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
             HARNESS_WORKSPACE_ROOT: workspaceRoot,
             OLLAMA_BASE_URL: typeof body.ollamaUrl === 'string' ? body.ollamaUrl : ollamaUrl,
             PLAYWRIGHT_VISIBLE: process.env.HARNESS_DOCKER === '1' ? '0' : '1',
-            HARNESS_SESSION_FILE: sessionFile(projectDirectory, body.sessionId),
-            HARNESS_AGENT_CONFIG: agentsPath,
-            HARNESS_SELECTED_AGENT: ['analyst', 'planner', 'developer', 'tester', 'deployer', 'security'].includes(body.agent)
-              ? body.agent
-              : '',
+            HARNESS_EVENT_LOG: sessionFile(projectDirectory, body.sessionId).replace(/\.json$/, '.jsonl'),
           },
           detached: true,
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -290,7 +252,6 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
       if (!res.destroyed) res.write(JSON.stringify(entry) + '\n')
     }
     const pending = new Set<string>()
-    let generation = ''
     let processClosed = false
     let clientDisconnected = false
     proc.stdin.on('error', () => {})
@@ -315,7 +276,6 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
         decisions.delete(approval)
         decide?.(false)
       }
-      generations.delete(generation)
       if (proc.pid && proc.exitCode === null) {
         try {
           process.kill(-proc.pid, 'SIGTERM')
@@ -325,11 +285,9 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     createInterface({ input: proc.stderr }).on('line', (line) => {
       try {
         const entry = JSON.parse(line)
-        if (entry.inference) {
-          generation = entry.inference
-          generations.set(generation, (text) =>
-            proc.stdin.write(JSON.stringify({ id: entry.inference, text }) + '\n'),
-          )
+        if (typeof entry.delta === 'string') {
+          send({ delta: entry.delta })
+          return
         }
         if (entry.approval) {
           const approval = entry.approval

@@ -1,6 +1,6 @@
 # Atlante
 
-Atlante è una console web e CLI per eseguire agenti locali, coordinare più passaggi di analisi e lavorare su un workspace tramite strumenti MCP controllati. L’inferenza è affidata esclusivamente a Ollama locale.
+Atlante è una console web e CLI per un agente di coding event-driven. L’agente usa quattro strumenti nativi nel progetto selezionato e può collegare server MCP on-demand. L’inferenza è affidata a Ollama locale.
 
 ## Requisiti
 
@@ -38,11 +38,22 @@ node src/server/cli.ts --model llama3.2 "Esamina il progetto e spiegami come avv
 node src/server/mcp-server.ts
 ```
 
-La CLI e il server MCP sono descritti in [src/server/README.md](src/server/README.md). Il server MCP espone operazioni di lettura, diagnostica e scrittura con autorizzazione esplicita; non espone un esecutore Bash generico.
+## OpenRouter
+
+Per provare `thinkingmachines/inkling-2-small:free` con una richiesta testuale singola, crea una chiave su [OpenRouter](https://openrouter.ai/keys), poi dalla radice:
+
+```bash
+export OPENROUTER_API_KEY='sk-or-v1-...'
+./openrouter.sh "Spiegami a cosa serve questo progetto"
+```
+
+Lo script invia la richiesta a OpenRouter e stampa la risposta; non legge o modifica il workspace e non sostituisce la CLI o la console Atlante basate su Ollama. Evita di inviare dati riservati: l'endpoint gratuito è destinato a harness agentici e i prompt e le risposte possono essere registrati e usati per migliorare i modelli, secondo i termini di Thinking Machines Lab. L'endpoint gratuito è soggetto a limiti e non è disponibile con il routing regionale UE.
+
+La CLI e il runtime sono descritti in [src/server/README.md](src/server/README.md). I quattro strumenti nativi sono `read`, `write`, `edit` e `bash`; non mostrano conferme e operano con i permessi del processo. Configura eventuali server MCP nel file `mcp.json` del progetto.
 
 ## Struttura
 
-- `src/server/harness/runtime` — orchestrazione degli agenti, log e piani di scrittura.
+- `src/server/harness/runtime` — loop agentico, adattatore Ollama, strumenti nativi e adapter MCP.
 - `src/server/harness/mcp` — server MCP, accesso al workspace e strumenti locali controllati.
 - `src/server/harness/web` — API HTTP usata dalla console durante lo sviluppo.
 - `src/client/harness` — console React, editor Monaco e terminale xterm.
@@ -50,9 +61,9 @@ La CLI e il server MCP sono descritti in [src/server/README.md](src/server/READM
 - `gwen3.5-9B` — launcher separato per usare Qwen tramite Ollama.
 - `src` — entrypoint e stile della console web.
 
-Il flusso web è: `src/client/main.tsx` monta la console, `src/server/harness/web/api.ts` gestisce le richieste, `src/server/harness/runtime` coordina gli agenti e `src/server/harness/mcp` applica i permessi sugli strumenti.
+Il flusso web è: `src/client/main.tsx` monta la console, `src/server/harness/web/api.ts` gestisce le richieste e `src/server/harness/runtime/agent-loop.ts` esegue il loop e registra gli eventi.
 
-Le chat sono salvate per progetto in `workspace/<progetto>/.atlante/sessions/`. Seleziona una sessione dalla barra superiore per riprendere la conversazione; il modello riceve gli ultimi sei turni completati come contesto. I log operativi restano separati e compatti, con prompt e dettagli espandibili.
+Le chat sono salvate per progetto in `workspace/<progetto>/.atlante/sessions/`. Ogni esecuzione parte dal task corrente; gli eventi persistono in JSONL con `id` e `parentId`. Il runtime carica le istruzioni `AGENTS.md` globali e quelle degli antenati del progetto. Compatta il contesto quando supera la soglia configurata.
 
 ## Modelli
 

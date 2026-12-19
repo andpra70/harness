@@ -235,9 +235,9 @@ server.tool(
       const contentType = response.headers.get('content-type') || ''
       if (!response.ok || !contentType.includes('text/html')) continue
       const html = (await response.text()).slice(0, 512 * 1024)
-      const title = html.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1]?.replace(/<[^>]+>/g, '').trim() || current.url.pathname
+      const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g, '').trim() || current.url.pathname
       const links: string[] = []
-      for (const match of html.matchAll(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>/gi)) {
+      for (const match of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi)) {
         try {
           const link = new URL(match[1], current.url)
           link.hash = ''
@@ -247,12 +247,12 @@ server.tool(
           }
         } catch {}
       }
-      const relativePath = current.url.pathname.replace(/^\\/+|\\/+$/g, '') || 'index'
+      const relativePath = current.url.pathname.replace(/^\/+|\/+$/g, '') || 'index'
       const safePath = relativePath.split('/').map((part) => decodeURIComponent(part).replace(/[^a-zA-Z0-9._-]/g, '_')).join('/')
-      const filePath = outputDir.replace(/\\/+$/g, '') + '/' + safePath + (safePath.endsWith('.html') ? '' : '.html')
+      const filePath = outputDir.replace(/\/+$/g, '') + '/' + safePath + (safePath.endsWith('.html') ? '' : '.html')
       const readable = html
-        .replace(/<(script|style|noscript)\\b[^>]*>[\\s\\S]*?<\\/\\1>/gi, ' ')
-        .replace(/<\\/(p|div|h[1-6]|li|br|tr)>/gi, '\\n')
+        .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        .replace(/<\/(p|div|h[1-6]|li|br|tr)>/gi, '\n')
         .replace(/<[^>]*>/g, ' ')
         .replace(/&nbsp;/g, ' ')
         .replace(/&amp;/g, '&')
