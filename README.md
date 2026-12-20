@@ -1,6 +1,6 @@
 # Atlante
 
-Atlante è una console web per un agente di coding event-driven. L’agente usa quattro strumenti nativi nel progetto selezionato e può collegare server MCP on-demand. L’inferenza è affidata a Ollama locale.
+Atlante è una console web per un agente di coding event-driven. L’agente dispone degli strumenti del workspace in ogni turno e può collegare server MCP on-demand. L’inferenza è affidata a Ollama locale.
 
 ## Requisiti
 
@@ -50,7 +50,7 @@ export OPENROUTER_API_KEY='sk-or-v1-...'
 
 Lo script invia la richiesta a OpenRouter e stampa la risposta; non legge o modifica il workspace. Evita di inviare dati riservati: l'endpoint gratuito è destinato a harness agentici e i prompt e le risposte possono essere registrati e usati per migliorare i modelli, secondo i termini di Thinking Machines Lab. L'endpoint gratuito è soggetto a limiti e non è disponibile con il routing regionale UE.
 
-Il runtime è descritto in [src/server/README.md](src/server/README.md). I quattro strumenti nativi sono `read`, `write`, `edit` e `bash`; non mostrano conferme e operano con i permessi del processo. Configura eventuali server MCP nel file `mcp.json` del progetto.
+Il runtime è descritto in [src/server/README.md](src/server/README.md). Gli strumenti sempre disponibili sono `list_files`, `read_file`, `write_file`, `edit_file`, `make_directory` e `bash_exec`. Operano nella directory del progetto selezionato con i permessi del processo. Configura eventuali server MCP nel file `mcp.json` del progetto.
 
 ## Struttura
 

@@ -8,14 +8,16 @@ La console web avvia il runtime nella directory del progetto selezionato. Il tas
 
 `src/server/harness/runtime/agent-loop.ts` esegue un loop reattivo con code di steering e follow-up, chiamate strumenti in parallelo, eventi di ciclo e compattazione automatica del contesto. `provider.ts` converte il formato normalizzato nella chat Ollama. `instructions.ts` carica `AGENTS.md` globale e quelli dagli antenati fino alla directory di lavoro.
 
-I quattro strumenti nativi sono:
+Questi strumenti sono esposti al modello all’inizio di ogni turno, anche senza una skill selezionata o un server MCP aggiuntivo.
 
-- `read` legge un file UTF-8.
-- `write` crea o sostituisce un file.
-- `edit` applica una sostituzione testuale univoca.
-- `bash` esegue Bash nella directory del progetto.
+- `list_files` elenca file e directory visibili.
+- `read_file` legge un file UTF-8.
+- `write_file` crea o sostituisce un file.
+- `edit_file` applica una sostituzione testuale univoca.
+- `make_directory` crea la directory richiesta e le sue antenate.
+- `bash_exec` esegue Bash nella directory del progetto.
 
-Non mostrano conferme: usano i permessi del processo e il progetto corrente come directory di lavoro. `read`, `write` ed `edit` restano confinati ai percorsi visibili del progetto; Bash eredita i permessi dell’utente che ha avviato Harness.
+Gli strumenti integrati per i file usano la stessa implementazione dell’editor e del server MCP workspace. `bash_exec` eredita i permessi dell’utente che ha avviato Harness. Gli alias `read`, `write`, `edit` e `bash` restano accettati per le chiamate esistenti.
 
 ## MCP opzionale
 
@@ -65,6 +67,6 @@ Dalla radice del repository, `bun run skills:install` scarica la revisione fissa
 
 In **Settings**, il flag **Thinking** è attivo per impostazione predefinita. **Salva e verifica** applica la scelta ai turni successivi. La console mostra il thinking quando è attivo e il modello restituisce `message.thinking` e lo conserva nella cronologia del turno. Per creare ed eseguire file serve un modello Ollama che produca chiamate a strumenti. Per una richiesta di salvataggio o esecuzione riconosciuta, se manca una chiamata riuscita il runtime sollecita il modello una volta. Se mancano ancora le operazioni richieste, il turno riporta un errore.
 
-La configurazione predefinita espone `mcp_playwright_browser_search`, `mcp_playwright_browser_navigate` e `mcp_playwright_browser_snapshot`. Il tool di ricerca usa SearXNG all’indirizzo `SEARXNG_BASE_URL` e restituisce titoli e URL da aprire nel browser. Il browser viene avviato alla prima chiamata. Per navigare dalla chat usa ad esempio `/skill:playwright Apri https://example.com e leggi il titolo`. In locale installa Chromium con `bunx playwright install chromium`.
+La configurazione predefinita espone `mcp_playwright_browser_search`, `mcp_playwright_browser_navigate` e `mcp_playwright_browser_snapshot`. Il tool di ricerca usa l’API JSON di SearXNG all’indirizzo `SEARXNG_BASE_URL` e restituisce titoli e URL. Per una richiesta esplicita `/skill:playwright` Atlante esegue ricerca o navigazione via MCP prima di chiedere al modello la risposta. Chromium viene avviato quando c’è una pagina da aprire. Per interagire sono disponibili anche i tool diretti `mcp_playwright_browser_click`, `mcp_playwright_browser_fill` e `mcp_playwright_browser_press`. Per navigare dalla chat usa ad esempio `/skill:playwright Apri https://example.com e leggi il titolo`. In locale installa Chromium con `bunx playwright install chromium`.
 
 Se Playwright incontra un CAPTCHA in modalità visibile, l’agente può mettere in pausa il turno con `playwright_wait_for_user`. Completa la verifica nella finestra Chromium e fai clic su **Continua** nella console. Questa pausa non usa un timeout e riprende dalla stessa pagina. Il browser viene chiuso quando si conclude o si interrompe il turno. In Docker Chromium resta headless.

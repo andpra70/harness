@@ -1,3 +1,4 @@
+import { playwrightFlow } from './playwright-flow.ts'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -48,12 +49,26 @@ async function main() {
   const basePrompt = [
     `Sei un agente di coding. La directory di lavoro del progetto è ${cwd}.`,
     'Le directory delle skill contengono istruzioni e risorse. Crea e modifica i file nel progetto usando percorsi relativi.',
-    'Per creare directory usa bash o uno strumento MCP per directory. Per salvare file usa write, edit o uno strumento MCP di scrittura.',
+    'Gli strumenti base sono sempre disponibili in questa sessione. Usa list_files per elencare, read_file per leggere, make_directory per creare directory, write_file o edit_file per salvare, bash_exec per eseguire comandi nel workspace.',
     'Quando la richiesta richiede azioni, invoca gli strumenti disponibili tramite chiamate strutturate. Scrivere JSON o comandi nella risposta non li esegue. Non inventare nomi di strumenti.',
-    'Per elencare file usa files_list se disponibile, altrimenti bash. Usa read per leggerli.',
-    'Per una richiesta di creare un programma salva prima i file. Dopo la scrittura usa bash per un controllo sintattico, una build o i test appropriati. Avvia il programma nel workspace quando richiesto o quando è una verifica locale priva di effetti esterni.',
+    'Per una richiesta di creare un programma salva prima i file. Dopo la scrittura usa bash_exec per un controllo sintattico, una build o i test appropriati. Avvia il programma nel workspace quando richiesto o quando è una verifica locale priva di effetti esterni.',
     'Modifica solo quanto richiesto. Verifica gli esiti prima di dichiarare il lavoro completato.',
   ].join(' ')
+  const prepareBrowser = playwrightFlow(task, async (request, format, signal) =>
+    (await ollamaComplete(
+      base,
+      model,
+      [
+        { role: 'system', content: 'Trasforma la richiesta in una breve query web per SearXNG. Mantieni l’argomento, i nomi propri e i vincoli della ricerca. Ometti le azioni da fare dopo aver trovato la pagina. Restituisci solo un oggetto JSON con il campo query.' },
+        { role: 'user', content: request },
+      ],
+      [],
+      signal,
+      undefined,
+      undefined,
+      { format, maxTokens: 120 },
+    )).content,
+  )
   const messages: AgentMessage[] = [
     { role: 'system', content: basePrompt },
     ...(instructions || mcp.summaries
@@ -66,7 +81,7 @@ async function main() {
           },
         ]
       : []),
-    ...(skills.catalog.length
+    ...(skills.catalog.length && !prepareBrowser
       ? [{
           role: 'system' as const,
           content: 'Carica con read_skill le skill pertinenti prima di seguirne le istruzioni. ' +
@@ -74,6 +89,10 @@ async function main() {
             skills.catalog.map(({ name, description }) => name + ' · ' + description.slice(0, 160)).join('\n'),
         }]
       : []),
+    ...(prepareBrowser ? [{
+      role: 'system' as const,
+      content: 'Usa i risultati MCP della richiesta corrente. Riporta l’URL aperto e rispondi in italiano in poche frasi, con fatti presenti nella pagina. Se un dato manca o è bloccato, dichiaralo.',
+    }] : []),
     { role: 'user', content: skills.task },
   ]
   const tools = [
@@ -114,45 +133,26 @@ async function main() {
         }
       },
       checkCompletion: (successfulCalls) => {
-        if (
-          /^\/skill:playwright(?:\s|$)/.test(task) &&
-          !/https?:\/\//i.test(request) &&
-          /\b(cerca|ricerca|trova|naviga|apri|visita|vai|search|find|navigate|open|visit)\b/i.test(request) &&
-          !successfulCalls.some(({ name, arguments: args }) =>
-            name === 'mcp_playwright_browser_search' ||
-            (name === 'mcp_execute' && /\bbrowser_search\b/.test(String(args.script))),
-          )
-        )
-          return 'La richiesta richiede di trovare una pagina o informazioni sul web. Usa mcp_playwright_browser_search con una query pertinente prima di scegliere un risultato.'
-
-        if (
-          /^\/skill:playwright(?:\s|$)/.test(task) &&
-          /\b(naviga|apri|visita|vai|navigate|open|visit)\b/i.test(request) &&
-          !successfulCalls.some(({ name, arguments: args }) =>
-            name === 'mcp_playwright_browser_navigate' ||
-            name === 'playwright_wait_for_user' ||
-            (name === 'mcp_execute' && /\bbrowser_navigate\b/.test(String(args.script))),
-          )
-        )
-          return 'La navigazione Playwright non è riuscita. Chiama mcp_playwright_browser_navigate con un URL HTTP o HTTPS pertinente e usa il risultato reale.'
         if (exampleOnly || !writesFiles) return
         const writeIndex = successfulCalls.findLastIndex(({ name, arguments: args }) =>
-          name === 'write' || name === 'edit' ||
+          name === 'write_file' || name === 'edit_file' || (!needsFile && name === 'make_directory') ||
           (needsFile ? /_file_write$/ : /_file_(?:write|mkdir)$/).test(name) ||
           (name === 'mcp_execute' &&
             (needsFile ? /\bfile_write\b/ : /\bfile_(?:write|mkdir)\b/).test(String(args.script))) ||
-          (name === 'bash' &&
+          (name === 'bash_exec' &&
             (/(?:\btee\b|\btouch\b|(?:^|\s)>{1,2}\s*[^&])/.test(String(args.command)) ||
               (!needsFile && /\bmkdir\b/.test(String(args.command))))),
         )
         if (writeIndex < 0)
           return 'La richiesta prevede modifiche al progetto e non risulta una chiamata di scrittura riuscita. Crea e salva i file nel workspace.'
         if (runsProgram && !successfulCalls.slice(writeIndex).some(({ name, arguments: args }) =>
-          name === 'bash' && /(?:^|[;&|\n])\s*(?:(?:bun|node|npm|npx|deno|bash|sh|python3?|make|cargo|go|java|ruby)\b|\.\/)/.test(String(args.command)),
+          name === 'bash_exec' && /(?:^|[;&|\n])\s*(?:(?:bun|node|npm|npx|deno|bash|sh|python3?|make|cargo|go|java|ruby)\b|\.\/)/.test(String(args.command)),
         ))
-          return 'Verifica il programma salvato. Esegui con bash il controllo sintattico o la build appropriata, quindi avvia il programma dal workspace.'
+          return 'Verifica il programma salvato. Esegui con bash_exec il controllo sintattico o la build appropriata, quindi avvia il programma dal workspace.'
       },
       complete: async (context, availableTools, signal, onDelta) => {
+        const browserCall = await prepareBrowser?.(context, signal)
+        if (browserCall) return browserCall
         let answerBuffer = ''
         let thinkingBuffer = ''
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -173,6 +173,7 @@ async function main() {
             thinkingEnabled
               ? (delta) => { thinkingBuffer += delta; scheduleFlush() }
               : undefined,
+            prepareBrowser ? { maxTokens: 512 } : undefined,
           )
         } finally {
           if (timer) clearTimeout(timer)
@@ -221,9 +222,15 @@ async function main() {
           const path = typeof args.path === 'string' ? args.path : ''
           const labels: Record<string, string> = {
             read: 'Legge',
+            read_file: 'Legge',
+            list_files: 'Elenca file',
+            make_directory: 'Crea directory',
             write: 'Scrive',
+            write_file: 'Scrive',
             edit: 'Modifica',
+            edit_file: 'Modifica',
             bash: 'Esegue comando',
+            bash_exec: 'Esegue comando',
             read_skill: 'Carica skill',
             playwright_wait_for_user: 'Attende intervento nel browser',
             mcp_execute: 'Usa strumenti MCP',
@@ -235,7 +242,7 @@ async function main() {
               : 'Usa strumento')
           const detail =
             path ||
-            (tool === 'bash' && typeof args.command === 'string' ? args.command.slice(0, 120) : '')
+            ((tool === 'bash' || tool === 'bash_exec') && typeof args.command === 'string' ? args.command.slice(0, 120) : '')
           console.error(
             JSON.stringify({
               operationId: event.callId,

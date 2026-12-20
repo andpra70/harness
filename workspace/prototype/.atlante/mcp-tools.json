@@ -220,6 +220,25 @@
       }
     },
     {
+      "name": "browser_search",
+      "description": "Cerca sul web con l’API JSON di SearXNG. Restituisce i titoli e gli URL dei risultati.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "browser_snapshot",
       "description": "Leggi testo e URL della pagina corrente",
       "inputSchema": {

@@ -1,5 +1,18 @@
 import { chromium } from 'playwright'
 
+const fetchOriginal = globalThis.fetch
+globalThis.fetch = async (input, options) => {
+  const url = new URL(String(input))
+  if (url.origin !== 'https://mcp.test' || url.pathname !== '/search')
+    return fetchOriginal(input, options)
+  if (
+    url.searchParams.get('q') !== 'Bologna & pioggia' ||
+    url.searchParams.get('format') !== 'json'
+  )
+    return new Response('Query inattesa', { status: 400 })
+  return Response.json({ results: [{ title: 'Bologna', url: 'https://meteo.test/bologna' }] })
+}
+
 const launch = chromium.launch.bind(chromium)
 chromium.launch = async (options) => {
   const browser = await launch(options)
@@ -9,14 +22,6 @@ chromium.launch = async (options) => {
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
       if (url.origin !== 'https://mcp.test') return route.abort()
-      if (url.pathname === '/search') {
-        if (url.searchParams.get('q') !== 'Bologna & pioggia')
-          return route.fulfill({ status: 400, body: 'Query inattesa' })
-        return route.fulfill({
-          contentType: 'text/html',
-          body: '<title>SearXNG</title><article class="result"><h3><a href="https://meteo.test/bologna">Bologna</a></h3></article>',
-        })
-      }
       const capability =
         url.pathname === '/tools'
           ? `

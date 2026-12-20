@@ -5,7 +5,7 @@ description: Guida la consegna di software dall'analisi allo sviluppo e ai test.
 
 # Sviluppo e rilascio del software
 
-Usa la directory del progetto per tutti i file richiesti. La directory della skill serve a leggere le sue risorse. Per creare un programma e uno script di avvio, invoca gli strumenti di scrittura, verifica che i file esistano ed esegui lo script tramite `bash` quando la verifica è pertinente. Una risposta testuale descrive il risultato e non sostituisce le chiamate agli strumenti.
+Usa la directory del progetto per tutti i file richiesti. La directory della skill serve a leggere le sue risorse. Per creare un programma e uno script di avvio, invoca gli strumenti di scrittura, verifica che i file esistano ed esegui lo script tramite `bash_exec` quando la verifica è pertinente. Una risposta testuale descrive il risultato e non sostituisce le chiamate agli strumenti.
 
 ## Analisi e piano
 
@@ -23,4 +23,4 @@ Usa la directory del progetto per tutti i file richiesti. La directory della ski
 
 ## Git e rilasci
 
-Se la richiesta riguarda commit, pull request, Gitflow o rilascio, leggi `references/git-release.md` dalla directory delle risorse della skill. Usa `bash` con l’argomento `{"command":"..."}` e riferimenti verificati per il progetto corrente. Esegui le operazioni richieste, controlla il risultato e riporta gli SHA, le PR o i tag effettivamente verificati.
+Se la richiesta riguarda commit, pull request, Gitflow o rilascio, leggi `references/git-release.md` dalla directory delle risorse della skill. Usa `bash_exec` con l’argomento `{"command":"..."}` e riferimenti verificati per il progetto corrente. Esegui le operazioni richieste, controlla il risultato e riporta gli SHA, le PR o i tag effettivamente verificati.

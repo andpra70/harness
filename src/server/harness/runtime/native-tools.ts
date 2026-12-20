@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import { resolve, relative, sep } from 'node:path'
 import type { AgentTool } from './agent-loop.ts'
 import { isExcludedName } from '../../mcp/source-name.ts'
-import { readSource, writeSource } from '../../mcp/workspace.ts'
+import { listSources, makeDirectory, readSource, writeSource } from '../../mcp/workspace.ts'
 
 const execFileAsync = promisify(execFile)
 export function nativeTools(cwd: string): AgentTool[] {
@@ -22,7 +22,8 @@ export function nativeTools(cwd: string): AgentTool[] {
   }
   return [
     {
-      name: 'read',
+      name: 'read_file',
+      aliases: ['read'],
       description: 'Legge un file UTF-8 del workspace.',
       parameters: {
         type: 'object',
@@ -38,7 +39,8 @@ export function nativeTools(cwd: string): AgentTool[] {
       },
     },
     {
-      name: 'write',
+      name: 'write_file',
+      aliases: ['write'],
       description: 'Crea o sovrascrive un file UTF-8 nel workspace.',
       parameters: {
         type: 'object',
@@ -54,7 +56,8 @@ export function nativeTools(cwd: string): AgentTool[] {
       },
     },
     {
-      name: 'edit',
+      name: 'edit_file',
+      aliases: ['edit'],
       description: 'Sostituisce una stringa esatta in un file; richiede una sola corrispondenza.',
       parameters: {
         type: 'object',
@@ -85,7 +88,37 @@ export function nativeTools(cwd: string): AgentTool[] {
       },
     },
     {
-      name: 'bash',
+      name: 'list_files',
+      description:
+        'Elenca file e directory visibili del workspace. Ometti path per partire dalla radice.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        additionalProperties: false,
+      },
+      execute: async ({ path = '.' }) => {
+        const entries = await listSources(relative(root, safePath(path)))
+        return JSON.stringify(entries.slice(0, 300))
+      },
+    },
+    {
+      name: 'make_directory',
+      description: 'Crea una directory nel workspace e le directory genitrici mancanti.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string', minLength: 1 } },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      execute: async ({ path }) => {
+        const destination = relative(root, safePath(path))
+        await makeDirectory(destination)
+        return 'Directory disponibile: ' + (destination || '.')
+      },
+    },
+    {
+      name: 'bash_exec',
+      aliases: ['bash'],
       description: 'Esegue un comando Bash nella directory del workspace.',
       parameters: {
         type: 'object',

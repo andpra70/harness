@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -10,24 +10,26 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 async function connect(
   context: TestContext,
   server: string,
-  fixture: string,
+  fixture: string | undefined,
   tools: string[],
-  token = '',
+  { token = '', directory }: { token?: string; directory?: string } = {},
 ) {
-  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'atlante-mcp-suite-')))
+  const workspace =
+    directory ?? (await realpath(await mkdtemp(join(tmpdir(), 'atlante-mcp-suite-'))))
   const client = new Client({ name: 'atlante-tests', version: '1.0.0' })
   context.after(async () => {
     try {
       await client.close()
     } finally {
-      await rm(workspace, { recursive: true, force: true })
+      if (!directory) await rm(workspace, { recursive: true, force: true })
     }
   })
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [
-      '--import',
-      fileURLToPath(new URL('./fixtures/' + fixture + '.ts', import.meta.url)),
+      ...(fixture
+        ? ['--import', fileURLToPath(new URL('./fixtures/' + fixture + '.ts', import.meta.url))]
+        : []),
       fileURLToPath(new URL('../' + server + '.ts', import.meta.url)),
     ],
     cwd: workspace,
@@ -57,6 +59,7 @@ async function connect(
   assert.deepEqual((await client.listTools()).tools.map(({ name }) => name).sort(), tools.sort())
   return {
     workspace,
+    close: () => client.close(),
     async call(name: string, args: Record<string, unknown> = {}, error?: RegExp) {
       const response = await client.callTool({ name, arguments: args }, undefined, {
         timeout: 35000,
@@ -84,6 +87,51 @@ const workspaceTools = [
   'web_read',
   'site_mirror',
 ]
+
+test('MCP salva i byte su disco e li ricarica dopo il riavvio del server', async (context) => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'atlante-mcp-io-')))
+  context.after(() => rm(directory, { recursive: true, force: true }))
+  const workspace = join(directory, 'progetto')
+  await mkdir(workspace)
+
+  const path = 'dati/archivio.txt'
+  const destination = join(workspace, path)
+  const original = 'prima riga\r\nCaffè e ☕\n\n'
+  const updated = 'seconda versione\r\nCittà: Bologna\n'
+  const outside = join(directory, 'esterno.txt')
+  await writeFile(outside, 'Sentinella esterna')
+
+  const writer = await connect(context, 'mcp-server', undefined, workspaceTools, {
+    directory: workspace,
+  })
+  await writer.call('file_write', { path, content: original })
+  assert.deepEqual(await readFile(destination), Buffer.from(original, 'utf8'))
+  await writer.call('file_write', { path, content: updated }, /EEXIST|esiste/i)
+  assert.deepEqual(await readFile(destination), Buffer.from(original, 'utf8'))
+  await writer.call('file_write', { path, content: updated, overwrite: true })
+  assert.deepEqual(await readFile(destination), Buffer.from(updated, 'utf8'))
+  await writer.call(
+    'file_write',
+    { path: '../esterno.txt', content: 'sostituzione', overwrite: true },
+    /workspace/i,
+  )
+  assert.equal(await readFile(outside, 'utf8'), 'Sentinella esterna')
+  await writer.close()
+
+  const reader = await connect(context, 'mcp-server', undefined, workspaceTools, {
+    directory: workspace,
+  })
+  assert.equal(await reader.call('files_list', { path: 'dati' }), 'archivio.txt')
+  assert.equal(await reader.call('files_read', { path }), updated)
+  const fromDisk = 'creato fuori da MCP\n'
+  await writeFile(join(workspace, 'dati', 'disco.txt'), fromDisk, 'utf8')
+  assert.equal(await reader.call('files_read', { path: 'dati/disco.txt' }), fromDisk)
+  await reader.call('files_read', { path: 'dati/assente.txt' }, /ENOENT/)
+  await reader.call('files_read', { path: '../esterno.txt' }, /workspace/i)
+  await symlink(outside, join(workspace, 'dati', 'collegamento.txt'))
+  await reader.call('files_read', { path: 'dati/collegamento.txt' }, /workspace/i)
+  await reader.close()
+})
 
 test(
   'MCP workspace legge, scrive e interroga sistema e rete',
@@ -135,7 +183,9 @@ test(
 
 const gmailTools = ['gmail_search', 'gmail_read']
 test('MCP Gmail cerca metadati e legge il testo semplice', async (context) => {
-  const { call } = await connect(context, 'mcp/gmail-read', 'mcp-network', gmailTools, 'test-token')
+  const { call } = await connect(context, 'mcp/gmail-read', 'mcp-network', gmailTools, {
+    token: 'test-token',
+  })
   const matches = JSON.parse(
     await call('gmail_search', { query: 'from:test@example.test', maxResults: 2 }),
   )

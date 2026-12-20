@@ -53,30 +53,47 @@ server.tool(
   'Apri un URL nel browser Playwright',
   { url: z.string().url() },
   async ({ url }) => {
-    const { tab } = await navigate(new URL(url))
+    const { tab, response } = await navigate(new URL(url))
     const text = (await tab.locator('body').innerText({ timeout: 15000 })).slice(0, 20000)
-    return result((await tab.title()) + '\n' + tab.url() + '\n' + text)
+    const status = response && !response.ok() ? 'HTTP ' + response.status() + '\n' : ''
+    return result((await tab.title()) + '\n' + tab.url() + '\n' + status + text)
   },
 )
 server.tool(
   'browser_search',
-  'Cerca sul web con SearXNG nel browser. Restituisce i titoli e gli URL dei risultati.',
+  'Cerca sul web con l’API JSON di SearXNG. Restituisce i titoli e gli URL dei risultati.',
   { query: z.string().trim().min(1).max(500) },
   async ({ query }) => {
     const base = process.env.SEARXNG_BASE_URL || 'http://127.0.0.1:8080'
     const url = new URL(base.replace(/\/+$/, '') + '/search')
+    if (!['http:', 'https:'].includes(url.protocol)) throw Error('URL SearXNG non valido')
     url.searchParams.set('q', query)
-    const { tab, response } = await navigate(url)
-    if (!response?.ok()) throw Error('SearXNG non disponibile: HTTP ' + (response?.status() ?? '?'))
-    const results = await tab.locator('article.result h3 a').evaluateAll((anchors) =>
-      anchors.slice(0, 10).flatMap((anchor) => {
-        const link = anchor as HTMLAnchorElement
-        return /^https?:/.test(link.href) && link.textContent?.trim()
-          ? [{ title: link.textContent.trim(), url: link.href }]
-          : []
-      }),
-    )
-    return result(JSON.stringify({ query, searchUrl: tab.url(), results }))
+    url.searchParams.set('format', 'json')
+    let response: Response
+    try {
+      response = await fetch(url, { signal: AbortSignal.timeout(20000) })
+    } catch (error) {
+      throw Error('SearXNG non raggiungibile su ' + url.origin, { cause: error })
+    }
+    if (!response.ok) {
+      const hint = response.status === 403 ? ' · Verifica che search.formats includa json.' : ''
+      throw Error('SearXNG ha risposto HTTP ' + response.status + hint)
+    }
+    const data = (await response.json()) as { results?: Array<{ title?: unknown; url?: unknown }> }
+    if (!Array.isArray(data.results))
+      throw Error('Risposta JSON SearXNG senza risultati strutturati')
+    const results = data.results
+      .filter(
+        ({ title, url }) =>
+          typeof title === 'string' &&
+          title.trim() &&
+          typeof url === 'string' &&
+          /^https?:\/\//i.test(url) &&
+          url.length <= 500,
+      )
+      .slice(0, 10)
+      .map(({ title, url }) => ({ title: (title as string).trim().slice(0, 180), url }))
+    return result(JSON.stringify({ query, searchUrl: url.href, results }))
   },
 )
 server.tool('browser_snapshot', 'Leggi testo e URL della pagina corrente', {}, async () => {

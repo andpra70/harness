@@ -35,9 +35,9 @@
       "args": [
         "${HARNESS_REPO_ROOT}/src/server/mcp/playwright.ts"
       ],
-      "summary": "Cerca sul web con SearXNG e naviga i risultati con Playwright.",
+      "summary": "Cerca sul web con SearXNG e naviga o interagisci con pagine e moduli tramite Playwright.",
       "keepAlive": true,
-      "directTools": ["browser_search", "browser_navigate", "browser_snapshot"],
+      "directTools": ["browser_search", "browser_navigate", "browser_snapshot", "browser_click", "browser_fill", "browser_press"],
       "directToolSchemas": {
         "browser_search": {
           "description": "Cerca sul web con SearXNG e restituisce titoli e URL dei risultati.",
@@ -69,6 +69,33 @@
           "inputSchema": {
             "type": "object",
             "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "browser_click": {
+          "description": "Clicca un elemento individuato dal suo testo esatto nella pagina corrente.",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "name": { "type": "string", "minLength": 1 } },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        },
+        "browser_fill": {
+          "description": "Compila un campo individuato dalla sua etichetta accessibile nella pagina corrente.",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "label": { "type": "string", "minLength": 1 }, "value": { "type": "string" } },
+            "required": ["label", "value"],
+            "additionalProperties": false
+          }
+        },
+        "browser_press": {
+          "description": "Premi un tasto o una combinazione di tasti nella pagina corrente.",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "key": { "type": "string", "minLength": 1 } },
+            "required": ["key"],
             "additionalProperties": false
           }
         }

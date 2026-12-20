@@ -14,6 +14,7 @@ export type AgentMessage = {
 }
 export type AgentTool = {
   name: string
+  aliases?: string[]
   description: string
   parameters: Record<string, unknown>
   execute: (args: Record<string, unknown>) => Promise<string>
@@ -170,20 +171,21 @@ export async function runAgentLoop(options: AgentLoopOptions) {
         })
       const results = await Promise.all(
         calls.map(async (call) => {
-          const tool = tools.find((candidate) => candidate.name === call.name)
+          const tool = tools.find((candidate) => candidate.name === call.name) ??
+            tools.find((candidate) => candidate.aliases?.includes(call.name))
           if (!tool) return { call, error: 'Strumento sconosciuto: ' + call.name }
           const invalid = validateArguments(call.arguments, tool.parameters)
           if (invalid) return { call, error: invalid }
           try {
             const output = await tool.execute(call.arguments)
-            return { call, output }
+            return { call, output, toolName: tool.name }
           } catch (error) {
             return { call, error: error instanceof Error ? error.message : String(error) }
           }
         }),
       )
       for (const result of results) {
-        if (!result.error) successfulCalls.push(result.call)
+        if (result.toolName) successfulCalls.push({ ...result.call, name: result.toolName })
         const output = result.error ? 'Errore: ' + result.error : result.output || ''
         emit({
           type: 'tool_result',

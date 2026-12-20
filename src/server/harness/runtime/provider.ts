@@ -40,6 +40,7 @@ export async function ollamaComplete(
   signal: AbortSignal,
   onDelta: (text: string) => void = () => {},
   onThinking?: (text: string) => void,
+  generation: { format?: Record<string, unknown>; maxTokens?: number } = {},
 ): Promise<AgentMessage> {
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(300_000)])
   const request = (think: boolean) =>
@@ -70,7 +71,11 @@ export async function ollamaComplete(
           function: { name: tool.name, description: tool.description, parameters: tool.parameters },
         })),
         think,
-        options: { temperature: 0 },
+        ...(generation.format ? { format: generation.format } : {}),
+        options: {
+          temperature: 0,
+          ...(generation.maxTokens ? { num_predict: generation.maxTokens } : {}),
+        },
       }),
     })
   let response = await request(Boolean(onThinking))

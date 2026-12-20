@@ -1,6 +1,6 @@
 # Git, pull request e rilasci
 
-Il tool `bash` riceve `{"command":"..."}` ed esegue nella directory del progetto. Ogni chiamata apre una nuova shell. Se il lavoro richiede operazioni Git, inizia con:
+Il tool `bash_exec` riceve `{"command":"..."}` ed esegue nella directory del progetto. Ogni chiamata apre una nuova shell. Se il lavoro richiede operazioni Git, inizia con:
 
 ```json
 {"command":"git rev-parse --show-toplevel && git status --short --branch && git branch -vv && git diff --stat && git diff --cached --stat"}
