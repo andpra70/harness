@@ -173,7 +173,19 @@ async function main() {
             thinkingEnabled
               ? (delta) => { thinkingBuffer += delta; scheduleFlush() }
               : undefined,
-            prepareBrowser ? { maxTokens: 512 } : undefined,
+            {
+              ...(prepareBrowser ? { maxTokens: 512 } : {}),
+              onRepetition: () => {
+                if (timer) clearTimeout(timer)
+                timer = undefined
+                answerBuffer = ''
+                thinkingBuffer = ''
+                console.error(JSON.stringify({
+                  resetAnswer: true,
+                  title: 'Ollama · ripetizione interrotta, nuovo tentativo',
+                }))
+              },
+            },
           )
         } finally {
           if (timer) clearTimeout(timer)

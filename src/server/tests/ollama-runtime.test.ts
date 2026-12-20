@@ -74,7 +74,8 @@ test('una bozza testuale provoca un nuovo tentativo e un errore se il tool richi
     runAgentLoop({
       messages: [{ role: 'user', content: 'Crea un file' }],
       tools: [],
-      checkCompletion: (used) => (used.some(({ name }) => name === 'write') ? undefined : 'Scrivi il file'),
+      checkCompletion: (used) =>
+        used.some(({ name }) => name === 'write') ? undefined : 'Scrivi il file',
       complete: async () => {
         attempts++
         return { role: 'assistant', content: '{"name":"write","arguments":{"path":"index.js"}}' }
@@ -107,4 +108,92 @@ test('un modello che rifiuta il thinking può comunque rispondere', async (conte
   )
   assert.deepEqual(values, [true, false])
   assert.equal(message.content, 'Risposta')
+})
+
+test('Ollama interrompe una frase ripetuta e riprende mantenendo i risultati dei tool', async (context) => {
+  const requestBodies: Array<{ messages: AgentMessage[] }> = []
+  const encoder = new TextEncoder()
+  let cancelled = false
+  let retries = 0
+  let display = ''
+  context.mock.method(globalThis, 'fetch', async (_input, options) => {
+    requestBodies.push(JSON.parse(options.body))
+    if (requestBodies.length === 2)
+      return Response.json({ message: { role: 'assistant', content: 'File salvato.' } })
+    const fragments = ['Il file è ', 'stato salvato. ']
+    let index = 0
+    return new Response(
+      new ReadableStream({
+        pull(controller) {
+          const content = fragments[index++ % fragments.length]
+          controller.enqueue(
+            encoder.encode(JSON.stringify({ message: { role: 'assistant', content } }) + '\n'),
+          )
+        },
+        cancel() {
+          cancelled = true
+        },
+      }),
+    )
+  })
+
+  const messages: AgentMessage[] = [
+    { role: 'user', content: 'Salva il file' },
+    { role: 'tool', content: 'File scritto', toolName: 'write_file' },
+  ]
+  const response = await ollamaComplete(
+    'http://ollama.test',
+    'mock',
+    messages,
+    [],
+    AbortSignal.timeout(1000),
+    (text) => {
+      display += text
+    },
+    undefined,
+    {
+      onRepetition: () => {
+        retries++
+        display = ''
+      },
+    },
+  )
+  assert.equal(cancelled, true)
+  assert.equal(retries, 1)
+  assert.equal(requestBodies.length, 2)
+  assert.equal(requestBodies[1].messages[1].content, 'File scritto')
+  assert.match(requestBodies[1].messages[2].content, /senza ripetere operazioni/)
+  assert.equal(messages.length, 2)
+  assert.equal(response.content, 'File salvato.')
+  assert.equal(display, 'File salvato.')
+})
+
+test('una seconda ripetizione durante il thinking termina con un errore', async (context) => {
+  let requests = 0
+  let retries = 0
+  context.mock.method(globalThis, 'fetch', async () => {
+    requests++
+    return Response.json({
+      message: { role: 'assistant', thinking: 'Devo verificare il contenuto. '.repeat(7) },
+    })
+  })
+  await assert.rejects(
+    ollamaComplete(
+      'http://ollama.test',
+      'mock',
+      [],
+      [],
+      AbortSignal.timeout(1000),
+      undefined,
+      () => {},
+      {
+        onRepetition: () => {
+          retries++
+        },
+      },
+    ),
+    /ripetizioni consecutive/,
+  )
+  assert.equal(requests, 2)
+  assert.equal(retries, 1)
 })

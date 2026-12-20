@@ -32,6 +32,30 @@ function fromOllama(message: OllamaMessage): AgentMessage {
     ...(message.tool_name ? { toolCallId: message.tool_name } : {}),
   }
 }
+class OllamaRepetitionError extends Error {
+  constructor() {
+    super('Generazione Ollama interrotta per ripetizioni consecutive.')
+  }
+}
+
+function repeatsAtEnd(text: string) {
+  const tail = text.slice(-1200).replace(/\s+/g, ' ').trimEnd().toLowerCase()
+  const copies = 5
+  const maxLength = Math.min(200, Math.floor(tail.length / copies))
+  for (let length = 12; length <= maxLength; length++) {
+    const phrase = tail.slice(-length)
+    if (tail.endsWith(phrase, tail.length - length) && tail.endsWith(phrase.repeat(copies)))
+      return true
+  }
+  return false
+}
+
+type GenerationOptions = {
+  format?: Record<string, unknown>
+  maxTokens?: number
+  onRepetition?: () => void
+}
+
 export async function ollamaComplete(
   baseUrl: string,
   model: string,
@@ -40,7 +64,36 @@ export async function ollamaComplete(
   signal: AbortSignal,
   onDelta: (text: string) => void = () => {},
   onThinking?: (text: string) => void,
-  generation: { format?: Record<string, unknown>; maxTokens?: number } = {},
+  generation: GenerationOptions = {},
+): Promise<AgentMessage> {
+  const complete = (context: AgentMessage[]) =>
+    streamOllama(baseUrl, model, context, tools, signal, onDelta, onThinking, generation)
+  try {
+    return await complete(messages)
+  } catch (error) {
+    if (!(error instanceof OllamaRepetitionError) || !generation.onRepetition || signal.aborted)
+      throw error
+    generation.onRepetition()
+    return complete([
+      ...messages,
+      {
+        role: 'user',
+        content:
+          'La generazione precedente è stata interrotta per ripetizioni. Riprendi dai risultati disponibili, senza ripetere operazioni già riuscite. Rispondi in modo conciso.',
+      },
+    ])
+  }
+}
+
+async function streamOllama(
+  baseUrl: string,
+  model: string,
+  messages: AgentMessage[],
+  tools: AgentTool[],
+  signal: AbortSignal,
+  onDelta: (text: string) => void = () => {},
+  onThinking?: (text: string) => void,
+  generation: GenerationOptions = {},
 ): Promise<AgentMessage> {
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(300_000)])
   const request = (think: boolean) =>
@@ -128,23 +181,30 @@ export async function ollamaComplete(
     if (!message) return
     if (message.thinking) {
       thinking += message.thinking
+      if (repeatsAtEnd(thinking)) throw new OllamaRepetitionError()
       onThinking?.(message.thinking)
     }
     if (message.content) {
       content += message.content
+      if (repeatsAtEnd(content)) throw new OllamaRepetitionError()
       onDelta(message.content)
     }
     collect(message)
   }
-  while (true) {
-    const { value, done } = await reader.read()
-    buffer += decoder.decode(value, { stream: !done })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() || ''
-    for (const line of lines) consume(line)
-    if (done) break
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const line of lines) consume(line)
+      if (done) break
+    }
+    consume(buffer)
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
-  consume(buffer)
   if (!finalMessage) throw Error('Risposta Ollama senza messaggio')
   return fromOllama({ ...finalMessage, content, thinking, tool_calls: [...toolCalls.values()] })
 }
