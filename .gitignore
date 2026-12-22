@@ -5,3 +5,5 @@ playwright-report/
 *.log
 workspace/**/.atlante/sessions/
 pippo/
+.env
+/.atlante/anthropic-skills/

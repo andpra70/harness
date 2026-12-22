@@ -1,30 +1,6 @@
 export function log(title: string, detail = '', meta: { risk?: string; approval?: string } = {}) {
   const time = new Date().toLocaleTimeString('it-IT')
-  if (process.env.HARNESS_EVENTS === '1') {
-    console.error(JSON.stringify({ time, title, detail, ...meta }))
-  } else {
-    const color =
-      process.stderr.isTTY && meta.risk
-        ? { lettura: '\x1b[32m', pericolosa: '\x1b[33m', 'molto pericolosa': '\x1b[31m' }[
-            meta.risk
-          ] || ''
-        : ''
-    console.error(
-      time +
-        '  ' +
-        color +
-        title +
-        (color ? '\x1b[0m' : '') +
-        (detail
-          ? '\n' +
-            detail
-              .split('\n')
-              .map((line) => '    ' + line)
-              .join('\n') +
-            '\n'
-          : ''),
-    )
-  }
+  console.error(JSON.stringify({ time, title, detail, ...meta }))
 }
 export function toolText(content: unknown) {
   if (!Array.isArray(content)) return JSON.stringify(content)

@@ -1,8 +1,10 @@
 FROM alpine/ollama:latest AS ollama
-FROM node:24-alpine
+FROM node:24-trixie-slim
 
-RUN apk add --no-cache bash bind-tools build-base ca-certificates chromium curl git go iproute2 iputils jq linux-headers make openssh-client python3 rust cargo unzip
-COPY --from=oven/bun:1-alpine /usr/local/bin/bun /usr/local/bin/bun
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash build-essential ca-certificates cargo chromium curl dnsutils git golang-go iproute2 iputils-ping jq openssh-client python3 rustc unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=ollama /usr/bin/ollama /usr/bin/ollama
 COPY --from=ollama /usr/lib/ollama /usr/lib/ollama
 WORKDIR /app

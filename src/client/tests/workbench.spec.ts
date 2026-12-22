@@ -93,3 +93,94 @@ test('chat fissata, log scrollabili, splitter e shell Bash persistente', async (
   await page.setViewportSize({ width: 1100, height: 700 })
   expect((await chat.boundingBox())!.y + (await chat.boundingBox())!.height).toBeCloseTo(700, 0)
 })
+
+test('il cestino elimina la sessione selezionata dopo conferma', async ({ page }) => {
+  await page.goto('http://127.0.0.1:5187/harness/')
+  const switcher = page.getByLabel('Sessione', { exact: true })
+  await expect(switcher).not.toHaveValue('')
+  const previous = await switcher.inputValue()
+  await page.getByTitle('Nuova sessione').click()
+  await expect(switcher).not.toHaveValue(previous)
+  const created = await switcher.inputValue()
+  const trash = page.getByRole('button', { name: 'Elimina sessione' })
+
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await trash.click()
+  await expect(switcher).toHaveValue(created)
+
+  page.once('dialog', (dialog) => dialog.accept())
+  const deleted = page.waitForResponse(
+    (response) => response.request().method() === 'DELETE' && response.url().endsWith('/' + created),
+  )
+  await trash.click()
+  expect((await deleted).status()).toBe(204)
+  await expect(switcher.locator('option[value="' + created + '"]')).toHaveCount(0)
+  await expect(switcher).toHaveValue(previous)
+})
+
+test('il selettore Skill inserisce il comando nel turno corrente', async ({ page }) => {
+  await page.goto('http://127.0.0.1:5187/harness/')
+  const composer = page.locator('.ai-chat textarea')
+  const skill = page.getByRole('combobox', { name: 'Skill', exact: true })
+  await composer.fill('Verifica i test')
+  await skill.selectOption('developer')
+  await expect(composer).toHaveValue('/skill:developer Verifica i test')
+  await skill.selectOption('')
+  await expect(composer).toHaveValue('Verifica i test')
+})
+
+test('il thinking di Ollama viene mostrato separatamente nella cronologia', async ({ page }) => {
+  await page.route('**/api/harness/models', (route) =>
+    route.fulfill({ json: { models: [{ name: 'test-model' }] } }),
+  )
+  const thinking = 'Prima controllo i file.'
+  let completed = false
+  await page.route('**/api/harness/sessions/*', async (route) => {
+    if (!completed) return route.continue()
+    const id = route.request().url().split('/').at(-1)
+    return route.fulfill({
+      json: { id, turns: [{ user: 'Controlla i file', thinking, assistant: 'Verifica completata.' }] },
+    })
+  })
+  await page.route('**/api/harness', (route) => {
+    completed = true
+    return route.fulfill({
+      contentType: 'application/x-ndjson',
+      body: [
+        { thinkingDelta: thinking },
+        { delta: 'Verifica completata.' },
+        { end: true, ok: true, answer: 'Verifica completata.' },
+      ].map((event) => JSON.stringify(event)).join('\n') + '\n',
+    })
+  })
+  await page.goto('http://127.0.0.1:5187/harness/')
+  await page.locator('.ai-chat textarea').fill('Controlla i file')
+  await page.getByRole('button', { name: 'Invia messaggio' }).click()
+  const activity = page.locator('.activity-panel')
+  await expect(activity.getByText('Thinking di Ollama')).toBeVisible()
+  await expect(activity.getByText(thinking)).toBeAttached()
+  await expect(activity.getByText('Risposta AI')).toBeVisible()
+})
+
+test('il flag Thinking viene conservato quando si ricarica la console', async ({ page }) => {
+  await page.route('**/api/harness/models', (route) =>
+    route.fulfill({ json: { models: [{ name: 'test-model' }] } }),
+  )
+  await page.goto('http://127.0.0.1:5187/harness/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const thinking = page.getByRole('checkbox', { name: 'Thinking' })
+  const original = await thinking.isChecked()
+  const save = page.getByRole('button', { name: 'Salva e verifica' })
+  try {
+    await thinking.setChecked(!original)
+    await save.click()
+    await expect(page.getByText('Impostazioni salvate · Connessione riuscita')).toBeVisible()
+    await page.reload()
+    if (!(await thinking.isVisible())) await page.getByRole('button', { name: 'Settings' }).click()
+    await expect(thinking).toBeChecked({ checked: !original })
+  } finally {
+    await thinking.setChecked(original)
+    await save.click()
+    await expect(page.getByText('Impostazioni salvate · Connessione riuscita')).toBeVisible()
+  }
+})

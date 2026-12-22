@@ -1,1 +1,1 @@
-import './harness/mcp/server.ts'
+import './mcp/server.ts'

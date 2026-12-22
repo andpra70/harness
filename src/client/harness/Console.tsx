@@ -6,6 +6,7 @@ import FileTree from './FileTree'
 
 type Entry = {
   approval?: string
+  manualBrowser?: boolean
   risk?: string
   time?: string
   title: string
@@ -13,6 +14,13 @@ type Entry = {
   end?: boolean
   ok?: boolean
   answer?: string
+  delta?: string
+  thinkingDelta?: string
+  resetAnswer?: boolean
+  operationId?: string
+  done?: boolean
+  failed?: boolean
+  context?: { tokens: number; windowTokens: number; compacted?: boolean }
 }
 function readableDetail(detail: string) {
   try {
@@ -33,6 +41,11 @@ function operationTitle(title: string) {
     .replace(/ · autorizzata/, ' · Approvata')
     .replace(/ · negata/, ' · Negata')
 }
+function isTechnicalEntry(title: string) {
+  return /^(?:Agente · (?:avvio|arresto|completato)|Turno ·|Modello ·|Contesto ·|Evento ·|Risultato ·|Prompt Ollama|Risposta Ollama|Piano ·|Progetto · pianificazione)/i.test(
+    title,
+  )
+}
 function fileChange(detail = '') {
   const marker = '\n@@FILE_SUMMARY@@ '
   const index = detail.indexOf(marker)
@@ -47,10 +60,11 @@ function fileChange(detail = '') {
     return undefined
   }
 }
+type SkillSummary = { name: string; description: string }
 type SessionSummary = { id: string; title: string; updatedAt: string }
 type SessionData = {
   id: string
-  turns: Array<{ user: string; assistant: string; operations?: Entry[] }>
+  turns: Array<{ user: string; assistant: string; thinking?: string; operations?: Entry[] }>
 }
 const UI_STATE_KEY = 'atlante.ui-state.v1'
 function readUiState() {
@@ -63,24 +77,28 @@ function readUiState() {
 export default function Harness() {
   const [savedUi] = useState(readUiState)
   const [models, setModels] = useState<string[]>([])
+  const [skills, setSkills] = useState<SkillSummary[]>([])
   const [model, setModel] = useState(typeof savedUi.model === 'string' ? savedUi.model : '')
-  const [agents, setAgents] = useState<Record<string, { model: string; skill: string }>>({})
-  const [agentsStatus, setAgentsStatus] = useState('')
   const [task, setTask] = useState(typeof savedUi.task === 'string' ? savedUi.task : '')
-  const [selectedAgent, setSelectedAgent] = useState(typeof savedUi.selectedAgent === 'string' ? savedUi.selectedAgent : '')
   const taskInput = useRef<HTMLTextAreaElement>(null)
   const [logs, setLogs] = useState<Entry[]>([])
   const [answer, setAnswer] = useState('')
+  const [thinking, setThinking] = useState('')
+  const [contextTokens, setContextTokens] = useState(0)
+  const [contextWindowTokens, setContextWindowTokens] = useState(30000)
+  const [compactionQueued, setCompactionQueued] = useState(false)
   const [status, setStatus] = useState('Pronto')
   const [busy, setBusy] = useState(false)
+  const [deletingSession, setDeletingSession] = useState(false)
   const [pending, setPending] = useState<Entry>()
   const [approvals, setApprovals] = useState<Entry[]>([])
   const [sending, setSending] = useState(false)
   const [terminalOpened, setTerminalOpened] = useState(false)
-  const [rightTab, setRightTab] = useState<'log' | 'terminal' | 'settings' | 'agents'>(
-    ['log', 'terminal', 'settings', 'agents'].includes(String(savedUi.rightTab)) ? savedUi.rightTab as 'log' | 'terminal' | 'settings' | 'agents' : 'log',
+  const [rightTab, setRightTab] = useState<'log' | 'terminal' | 'settings'>(
+    ['log', 'terminal', 'settings'].includes(String(savedUi.rightTab)) ? savedUi.rightTab as 'log' | 'terminal' | 'settings' : 'log',
   )
   const [ollamaUrl, setOllamaUrl] = useState('http://127.0.0.1:11434')
+  const [ollamaThinking, setOllamaThinking] = useState(true)
   const [settingsStatus, setSettingsStatus] = useState('')
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [sessionId, setSessionId] = useState(typeof savedUi.sessionId === 'string' ? savedUi.sessionId : '')
@@ -88,6 +106,8 @@ export default function Harness() {
   const [rightWidth, setRightWidth] = useState(typeof savedUi.rightWidth === 'number' ? savedUi.rightWidth : 390)
   const controller = useRef<AbortController | null>(null)
   const logBottom = useRef<HTMLDivElement>(null)
+  const pendingAnswerDelta = useRef('')
+  const answerFrame = useRef<number | null>(null)
   async function loadModels(endpoint = ollamaUrl) {
     setOllamaUrl(endpoint)
     const response = await fetch(import.meta.env.BASE_URL + 'api/harness/models')
@@ -106,34 +126,18 @@ export default function Harness() {
       .then((r) => r.json())
       .then((data) => {
         setOllamaUrl(data.ollamaUrl)
+        setOllamaThinking(data.ollamaThinking !== false)
         return loadModels(data.ollamaUrl)
       })
       .catch(() => setStatus('Ollama non disponibile'))
   }, [])
   useEffect(() => {
-    fetch(import.meta.env.BASE_URL + 'api/harness/agents')
+    fetch(import.meta.env.BASE_URL + 'api/harness/skills')
       .then(async (response) => {
-        if (!response.ok) throw Error(await response.text())
-        return response.json()
+        if (response.ok) setSkills(await response.json())
       })
-      .then(setAgents)
-      .catch((error) => setAgentsStatus(String(error)))
+      .catch(() => {})
   }, [])
-  async function saveAgents() {
-    setAgentsStatus('Salvataggio…')
-    try {
-      const response = await fetch(import.meta.env.BASE_URL + 'api/harness/agents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agents }),
-      })
-      if (!response.ok) throw Error(await response.text())
-      setAgents(await response.json())
-      setAgentsStatus('Configurazione salvata')
-    } catch (error) {
-      setAgentsStatus('Salvataggio non riuscito: ' + String(error))
-    }
-  }
   async function loadSession(id: string) {
     const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions/' + id)
     if (!response.ok) throw Error(await response.text())
@@ -142,11 +146,13 @@ export default function Harness() {
     setLogs(
       session.turns.flatMap((turn) => [
         { title: 'Richiesta · ' + turn.user },
+        ...(turn.thinking ? [{ title: 'Thinking di Ollama', detail: turn.thinking }] : []),
         ...(turn.operations || []),
         ...(turn.assistant ? [{ title: 'Risposta AI', detail: turn.assistant }] : []),
       ]),
     )
     setAnswer('')
+    setThinking('')
   }
   async function refreshSessions() {
     const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions')
@@ -166,18 +172,29 @@ export default function Harness() {
     setSessions((current) => [session, ...current])
     await loadSession(session.id)
   }
-  async function deleteCurrentSession() {
-    if (!sessionId || busy) return
-    const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions/' + sessionId, {
-      method: 'DELETE',
-    })
-    if (!response.ok) {
-      setStatus(await response.text())
-      return
+  async function removeSession() {
+    const session = sessions.find(({ id }) => id === sessionId)
+    if (!session || busy || deletingSession) return
+    if (!window.confirm(`Eliminare definitivamente la sessione “${session.title}” e il suo log?`)) return
+    setDeletingSession(true)
+    try {
+      const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions/' + session.id, {
+        method: 'DELETE',
+      })
+      if (!response.ok) throw Error(await response.text())
+      setSessions((current) => current.filter(({ id }) => id !== session.id))
+      setSessionId('')
+      setLogs([])
+      setAnswer('')
+      setThinking('')
+      const remaining = await refreshSessions()
+      if (remaining.length) await loadSession(remaining[0].id)
+      setStatus('Sessione eliminata')
+    } catch (error) {
+      setStatus('Errore nelle sessioni: ' + String(error))
+    } finally {
+      setDeletingSession(false)
     }
-    const remaining = await refreshSessions()
-    if (remaining.length) await loadSession(remaining[0].id)
-    else await createSession()
   }
   useEffect(() => {
     let active = true
@@ -199,14 +216,21 @@ export default function Harness() {
   }, [])
   useEffect(() => {
     localStorage.setItem(UI_STATE_KEY, JSON.stringify({
-      model, task, selectedAgent, rightTab, sessionId, leftWidth, rightWidth,
+      model, task, rightTab, sessionId, leftWidth, rightWidth,
       terminalOpened,
     }))
-  }, [model, task, selectedAgent, rightTab, sessionId, leftWidth, rightWidth, terminalOpened])
+  }, [model, task, rightTab, sessionId, leftWidth, rightWidth, terminalOpened])
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
     if (rightTab === 'log') logBottom.current?.scrollIntoView({ block: 'end' })
-  }, [logs, approvals, answer, rightTab])
+  }, [logs, approvals, thinking, rightTab])
+  function flushAnswerDelta() {
+    if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+    answerFrame.current = null
+    const delta = pendingAnswerDelta.current
+    pendingAnswerDelta.current = ''
+    if (delta) setAnswer((current) => current + delta)
+  }
   async function decide(approval: string, allow: boolean) {
     if (sending) return
     setSending(true)
@@ -232,15 +256,36 @@ export default function Harness() {
       const saved = await fetch(import.meta.env.BASE_URL + 'api/harness/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ollamaUrl }),
+        body: JSON.stringify({ ollamaUrl, ollamaThinking }),
       })
       if (!saved.ok) throw Error(await saved.text())
       const data = await saved.json()
       setOllamaUrl(data.ollamaUrl)
-      await loadModels(data.ollamaUrl)
-      setSettingsStatus('Connessione riuscita')
+      setOllamaThinking(data.ollamaThinking !== false)
+      try {
+        await loadModels(data.ollamaUrl)
+        setSettingsStatus('Impostazioni salvate · Connessione riuscita')
+      } catch {
+        setSettingsStatus('Impostazioni salvate · Ollama non disponibile')
+      }
     } catch (error) {
-      setSettingsStatus('Connessione non riuscita: ' + String(error))
+      setSettingsStatus('Salvataggio non riuscito: ' + String(error))
+    }
+  }
+  async function compactContext() {
+    if (!busy || !sessionId || compactionQueued) return
+    setCompactionQueued(true)
+    try {
+      const response = await fetch(import.meta.env.BASE_URL + 'api/harness/compact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId }),
+      })
+      if (!response.ok) throw Error(await response.text())
+      setStatus('Compattazione in coda')
+    } catch (error) {
+      setCompactionQueued(false)
+      setStatus(String(error))
     }
   }
   async function run(e: React.FormEvent) {
@@ -250,6 +295,7 @@ export default function Harness() {
       setStatus('Installa almeno un modello in Ollama')
       return
     }
+    if (deletingSession) return
     if (!sessionId) {
       setStatus('Crea o seleziona una sessione')
       return
@@ -259,6 +305,12 @@ export default function Harness() {
     setBusy(true)
     setStatus('In esecuzione')
     setAnswer('')
+    setThinking('')
+    pendingAnswerDelta.current = ''
+    if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+    answerFrame.current = null
+    setContextTokens(0)
+    setCompactionQueued(false)
     setLogs([])
     setApprovals([])
     try {
@@ -266,7 +318,7 @@ export default function Harness() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abort.signal,
-        body: JSON.stringify({ model, task, ollamaUrl, sessionId, agent: selectedAgent }),
+        body: JSON.stringify({ model, task, ollamaUrl, sessionId }),
       })
       if (!response.ok) throw Error(await response.text())
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -280,15 +332,63 @@ export default function Harness() {
         for (const line of lines) {
           if (!line) continue
           const entry: Entry = JSON.parse(line)
+          if (entry.operationId && typeof entry.done === 'boolean') {
+            setLogs((current) =>
+              current.map((item) =>
+                item.operationId === entry.operationId
+                  ? {
+                      ...item,
+                      done: entry.done,
+                      failed: entry.failed,
+                      detail: entry.detail || item.detail,
+                    }
+                  : item,
+              ),
+            )
+            continue
+          }
+          if (entry.context) {
+            setContextTokens(entry.context.tokens)
+            setContextWindowTokens(entry.context.windowTokens)
+            if (entry.context.compacted) {
+              setCompactionQueued(false)
+              setStatus('Contesto compattato')
+            }
+            continue
+          }
           if (entry.approval) {
             setPending(entry)
             setApprovals((current) => [...current, entry])
             setRightTab('log')
           }
+          if (typeof entry.thinkingDelta === 'string') {
+            setThinking((current) => current + entry.thinkingDelta)
+            continue
+          }
+          if (entry.resetAnswer) {
+            pendingAnswerDelta.current = ''
+            if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+            answerFrame.current = null
+            setAnswer('')
+            continue
+          }
           if (entry.end) {
             finished = true
+            pendingAnswerDelta.current = ''
+            if (answerFrame.current !== null) cancelAnimationFrame(answerFrame.current)
+            answerFrame.current = null
             setAnswer(entry.answer || '')
             setStatus(entry.ok ? 'Completato' : 'Errore')
+          } else if (typeof entry.delta === 'string') {
+            pendingAnswerDelta.current += entry.delta
+            if (answerFrame.current === null) {
+              answerFrame.current = requestAnimationFrame(() => {
+                const delta = pendingAnswerDelta.current
+                pendingAnswerDelta.current = ''
+                answerFrame.current = null
+                if (delta) setAnswer((current) => current + delta)
+              })
+            }
           } else setLogs((old) => [...old, entry])
         }
       }
@@ -297,6 +397,7 @@ export default function Harness() {
       setStatus(abort.signal.aborted ? 'Interrotto' : String(error))
       abort.abort()
     } finally {
+      flushAnswerDelta()
       if (sessionId) {
         await loadSession(sessionId).catch(() => {})
         await refreshSessions().catch(() => {})
@@ -304,6 +405,7 @@ export default function Harness() {
       setPending(undefined)
       setApprovals([])
       setBusy(false)
+      setCompactionQueued(false)
       controller.current = null
     }
   }
@@ -349,7 +451,8 @@ export default function Harness() {
             <span>Sessione</span>
             <select
               value={sessionId}
-              disabled={busy}
+              aria-label="Sessione"
+              disabled={busy || deletingSession}
               onChange={(event) => void loadSession(event.target.value)}
             >
               {sessions.map((session) => (
@@ -361,17 +464,23 @@ export default function Harness() {
           </label>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || deletingSession}
             onClick={() => void createSession()}
             title="Nuova sessione"
           >
             +
           </button>
           <button
-            aria-pressed={rightTab === 'agents'}
-            onClick={() => setRightTab('agents')}
+            type="button"
+            disabled={busy || deletingSession || !sessionId}
+            onClick={() => void removeSession()}
+            aria-label="Elimina sessione"
+            title="Elimina sessione"
           >
-            Modello
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7" />
+            </svg>
           </button>
           <button
             aria-pressed={rightTab === 'terminal'}
@@ -420,14 +529,15 @@ export default function Harness() {
             <div className="right-tab-content">
               <article className="activity-panel" hidden={rightTab !== 'log'}>
                 <div className="loghead">
-                  <div><h2>OPERAZIONI</h2><output>{pending ? 'Autorizzazione richiesta' : status}</output></div>
-                  <button className="delete-session" type="button" disabled={busy || !sessionId} onClick={() => void deleteCurrentSession()} title="Elimina sessione" aria-label="Elimina sessione">🗑</button>
+                  <h2>OPERAZIONI</h2>
+                  <output>{pending?.manualBrowser ? 'In attesa nel browser' : pending ? 'Autorizzazione richiesta' : status}</output>
                 </div>
                 {logs.length === 0 ? (
                   <p>Nessuna operazione nella sessione.</p>
                 ) : (
                   <ol className="operation-list">
                     {logs.map((entry, index) => {
+                      if (isTechnicalEntry(entry.title)) return null
                       const change = fileChange(entry.detail)
                       if (change) return null
                       const followingChanges = logs
@@ -453,32 +563,32 @@ export default function Harness() {
                         }
                       >
                         <div className="operation-heading">
-                          <span className="operation-icon">{entry.title.startsWith('Richiesta') ? '↗' : entry.title.startsWith('Risposta') ? '✦' : '•'}</span>
+                          <span className="operation-icon">{entry.failed ? '!' : entry.done ? '✓' : entry.approval ? '↗' : '•'}</span>
                           <span className="operation-title">{operationTitle(entry.title)}</span>
                           {entry.time && <time>{entry.time}</time>}
                         </div>
                         {entry.detail && !change && <pre className="operation-detail">{readableDetail(entry.detail)}</pre>}
                         {entry.approval && entry.approval === pending?.approval && (
-                            <div className="permission-actions" aria-label="Autorizza operazione">
+                            <div className="permission-actions" aria-label={entry.manualBrowser ? 'Intervento nel browser' : 'Autorizza operazione'}>
                               <button
                                 className="approve-action"
                                 type="button"
                                 disabled={sending}
                                 onClick={() => decide(entry.approval!, true)}
-                                aria-label="Consenti operazione"
-                                title="Consenti"
+                                aria-label={entry.manualBrowser ? 'Continua dopo lo sblocco' : 'Consenti operazione'}
+                                title={entry.manualBrowser ? 'Continua' : 'Consenti'}
                               >
-                                Approva
+                                {entry.manualBrowser ? 'Continua' : 'Approva'}
                               </button>
                               <button
                                 className="deny-action"
                                 type="button"
                                 disabled={sending}
                                 onClick={() => decide(entry.approval!, false)}
-                                aria-label="Nega operazione"
-                                title="Nega"
+                                aria-label={entry.manualBrowser ? 'Annulla intervento nel browser' : 'Nega operazione'}
+                                title={entry.manualBrowser ? 'Annulla' : 'Nega'}
                               >
-                                Nega
+                                {entry.manualBrowser ? 'Annulla' : 'Nega'}
                               </button>
                             </div>
                           )}
@@ -486,6 +596,12 @@ export default function Harness() {
                       )
                     })}
                   </ol>
+                )}
+                {thinking && (
+                  <details className="result" open>
+                    <summary>Thinking di Ollama</summary>
+                    <pre>{thinking}</pre>
+                  </details>
                 )}
                 {answer && (
                   <div className="result">
@@ -501,15 +617,44 @@ export default function Harness() {
             <div className="chat-caption">
               <span>CHAT AI</span>
               <label className="chat-selectors">
-                <select aria-label="Agente" value={selectedAgent} disabled={busy} onChange={(event) => setSelectedAgent(event.target.value)}>
-                  <option value="">Multiagente</option>
-                  {['analyst', 'planner', 'developer', 'tester', 'deployer', 'security'].map((name) => <option key={name} value={name}>{name}</option>)}
-                </select>
                 <select aria-label="Modello Ollama" required value={model} disabled={busy} onChange={(event) => setModel(event.target.value)}>
                   <option value="" disabled>Modello</option>
                   {models.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               </label>
+              {skills.length > 0 && (
+                <label className="chat-selectors">
+                  <select
+                    aria-label="Skill"
+                    disabled={busy}
+                    value={task.match(/^\s*\/skill:([^\s]+)/)?.[1] ?? ''}
+                    onChange={(event) => {
+                      const name = event.target.value
+                      const request = task.replace(/^\s*\/skill:[^\s]+\s*/, '')
+                      setTask(name ? `/skill:${name} ${request}` : request)
+                      taskInput.current?.focus()
+                    }}
+                  >
+                    <option value="">Skill</option>
+                    {skills.map(({ name, description }) => (
+                      <option key={name} value={name} title={description}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <small className="chat-context" title="Stima token del contesto rispetto al limite Harness">
+                ~{contextTokens.toLocaleString('it-IT')} / {contextWindowTokens.toLocaleString('it-IT')} tok
+              </small>
+              <button
+                className="context-compact"
+                type="button"
+                disabled={!busy || compactionQueued}
+                onClick={() => void compactContext()}
+                aria-label="Compatta contesto"
+                title="Compatta il contesto alla prossima pausa"
+              >
+                ↧
+              </button>
             </div>
             <div className="chat-composer">
               <textarea
@@ -535,7 +680,7 @@ export default function Harness() {
                 <button
                   className="chat-send"
                   type="submit"
-                  disabled={!task.trim() || !model || !sessionId}
+                  disabled={!task.trim() || !model || !sessionId || deletingSession}
                   aria-label="Invia messaggio"
                   title="Invia"
                 >
@@ -567,6 +712,14 @@ export default function Harness() {
             placeholder="http://127.0.0.1:11434"
           />
           <small>Locale: http://127.0.0.1:11434 · Docker: http://127.0.0.1:11434</small>
+          <label className="settings-checkbox">
+            <input
+              type="checkbox"
+              checked={ollamaThinking}
+              onChange={(event) => setOllamaThinking(event.target.checked)}
+            />
+            Thinking
+          </label>
           <button type="submit">Salva e verifica</button>
           <output>{settingsStatus}</output>
           <h2>Modelli disponibili</h2>
@@ -579,41 +732,6 @@ export default function Harness() {
           ) : (
             <p>Nessun modello rilevato.</p>
           )}
-        </form>
-      </section>
-      <section className="fullscreen-settings agents-settings" hidden={rightTab !== 'agents'}>
-        <form onSubmit={(event) => { event.preventDefault(); void saveAgents() }}>
-          <h1>Agenti e skill</h1>
-          <p>Assegna un modello Ollama e una skill indipendente a ogni fase.</p>
-          {(['analyst', 'planner', 'developer', 'tester', 'deployer', 'security'] as const).map((role) => (
-            <fieldset className="agent-card" key={role}>
-              <legend>{role}</legend>
-              <label htmlFor={'agent-model-' + role}>Modello Ollama</label>
-              <select
-                id={'agent-model-' + role}
-                value={agents[role]?.model || model}
-                onChange={(event) => setAgents((current) => ({
-                  ...current,
-                  [role]: { ...current[role], model: event.target.value, skill: current[role]?.skill || '' },
-                }))}
-              >
-                {models.map((name) => <option key={name} value={name}>{name}</option>)}
-              </select>
-              <label htmlFor={'agent-skill-' + role}>Skill Markdown</label>
-              <textarea
-                id={'agent-skill-' + role}
-                rows={5}
-                value={agents[role]?.skill || ''}
-                onChange={(event) => setAgents((current) => ({
-                  ...current,
-                  [role]: { model: current[role]?.model || model, skill: event.target.value },
-                }))}
-                placeholder={'Istruzioni specifiche per ' + role}
-              />
-            </fieldset>
-          ))}
-          <button type="submit">Salva agenti</button>
-          <output>{agentsStatus}</output>
         </form>
       </section>
     </div>

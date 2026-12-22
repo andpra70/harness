@@ -450,20 +450,6 @@
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
 }
-.loghead > div { min-width: 0; }
-.delete-session {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
-  place-items: center;
-  border: 1px solid var(--line) !important;
-  border-radius: 5px;
-  background: #1b222b;
-  color: #aab4c0;
-}
-.delete-session:hover:not(:disabled) { color: #ff8c82; background: #30242a; }
-.delete-session:disabled { opacity: 0.4; }
 .loghead h2 {
   margin: 0;
   font-size: 12px;
@@ -713,11 +699,36 @@
 .chat-selectors {
   display: flex;
   min-width: 0;
-  width: 72%;
+  width: auto;
+  flex: 1 1 36%;
   justify-content: flex-end;
   gap: 5px;
 }
 .chat-selectors select { flex: 1 1 50%; }
+.chat-context {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.context-compact {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0c1117;
+  color: var(--text);
+  cursor: pointer;
+}
+.context-compact:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.55;
+}
 .chat-composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 30px;
@@ -899,6 +910,16 @@
   border-radius: 4px;
   background: #252526;
   color: #eee;
+}
+.fullscreen-settings .settings-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+}
+.fullscreen-settings .settings-checkbox input {
+  width: auto;
+  margin: 0;
 }
 .fullscreen-settings button {
   justify-self: start;
