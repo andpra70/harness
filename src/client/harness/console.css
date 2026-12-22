@@ -450,6 +450,20 @@
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
 }
+.loghead > div { min-width: 0; }
+.delete-session {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  place-items: center;
+  border: 1px solid var(--line) !important;
+  border-radius: 5px;
+  background: #1b222b;
+  color: #aab4c0;
+}
+.delete-session:hover:not(:disabled) { color: #ff8c82; background: #30242a; }
+.delete-session:disabled { opacity: 0.4; }
 .loghead h2 {
   margin: 0;
   font-size: 12px;

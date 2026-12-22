@@ -269,6 +269,33 @@ async function main() {
         ...contextMessages,
         { role: 'user', content: request },
       ]
+      let requiredMirror = false
+      if (role === 'analyst' && names.includes('site_mirror')) {
+        const urls = [...request.matchAll(/https?:\/\/[^\s"'<>]+/g)].map((match) => {
+          try {
+            return new URL(match[0].replace(/[),.;]+$/, ''))
+          } catch {
+            return undefined
+          }
+        }).filter((url): url is URL => Boolean(url))
+        const requestedCopy = /copia|clona|scarica|mirror|mappa del sito|sitemap/i.test(request)
+        if (requestedCopy && urls.length) {
+          requiredMirror = true
+          const target = urls[0]
+          if (target.protocol !== 'https:') throw Error('La copia del sito richiede un URL HTTPS pubblico.')
+          const outputDir = 'site-analysis/' + target.hostname.replace(/[^a-zA-Z0-9.-]/g, '_')
+          const mirrorResult = await execute(role, 'site_mirror', {
+            url: target.href,
+            outputDir,
+            maxPages: 20,
+            maxDepth: 2,
+          })
+          const mirrorText = toolText(mirrorResult.content)
+          evidence.push('site_mirror ' + target.href + '\n' + mirrorText)
+          messages.push({ role: 'user', content: 'Copia e sitemap creati da site_mirror:\n' + mirrorText + '\nOra leggi sitemap.json e le pagine salvate sotto ' + outputDir + ' con files_list/files_read. Basa la sintesi solo su quei contenuti.' })
+          used.add('site_mirror')
+        }
+      }
       if (googleSearchRequested) {
         const searchUrl = new URL('https://www.google.com/search')
         searchUrl.searchParams.set('q', task)
@@ -375,6 +402,8 @@ async function main() {
             typeof action.final === 'string' &&
             action.final.trim()
           ) {
+            if (requiredMirror && !used.has('files_read'))
+              throw Error('Prima della sintesi devi leggere sitemap.json e le pagine acquisite con files_list/files_read.')
             if (remaining.length) throw Error('Operazioni ancora da eseguire')
             if (explicitlyRequested.some((name) => !used.has(name)))
               throw Error('Esegui prima gli strumenti richiesti: ' + explicitlyRequested.join(', '))

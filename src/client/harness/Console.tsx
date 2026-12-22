@@ -166,6 +166,19 @@ export default function Harness() {
     setSessions((current) => [session, ...current])
     await loadSession(session.id)
   }
+  async function deleteCurrentSession() {
+    if (!sessionId || busy) return
+    const response = await fetch(import.meta.env.BASE_URL + 'api/harness/sessions/' + sessionId, {
+      method: 'DELETE',
+    })
+    if (!response.ok) {
+      setStatus(await response.text())
+      return
+    }
+    const remaining = await refreshSessions()
+    if (remaining.length) await loadSession(remaining[0].id)
+    else await createSession()
+  }
   useEffect(() => {
     let active = true
     void (async () => {
@@ -407,8 +420,8 @@ export default function Harness() {
             <div className="right-tab-content">
               <article className="activity-panel" hidden={rightTab !== 'log'}>
                 <div className="loghead">
-                  <h2>OPERAZIONI</h2>
-                  <output>{pending ? 'Autorizzazione richiesta' : status}</output>
+                  <div><h2>OPERAZIONI</h2><output>{pending ? 'Autorizzazione richiesta' : status}</output></div>
+                  <button className="delete-session" type="button" disabled={busy || !sessionId} onClick={() => void deleteCurrentSession()} title="Elimina sessione" aria-label="Elimina sessione">🗑</button>
                 </div>
                 {logs.length === 0 ? (
                   <p>Nessuna operazione nella sessione.</p>

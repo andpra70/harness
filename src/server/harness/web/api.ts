@@ -7,6 +7,7 @@ import { resolve, basename } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
   createSession,
+  deleteSession,
   isSessionId,
   listSessions,
   readSession,
@@ -67,6 +68,18 @@ export const harnessApi: Connect.NextHandleFunction = async (req, res) => {
     return
   }
   const sessionMatch = req.url?.match(/^\/sessions\/([^/?]+)$/)
+  if (req.method === 'DELETE' && sessionMatch) {
+    try {
+      const id = decodeURIComponent(sessionMatch[1])
+      const key = projectDirectory + ':' + id
+      if (activeSessions.has(key)) return reply(409, 'Interrompi il lavoro prima di eliminare la sessione.')
+      await deleteSession(projectDirectory, id)
+      res.writeHead(204).end()
+    } catch {
+      reply(404, 'Sessione non trovata.')
+    }
+    return
+  }
   if (req.method === 'GET' && sessionMatch) {
     try {
       const session = await readSession(projectDirectory, decodeURIComponent(sessionMatch[1]))
